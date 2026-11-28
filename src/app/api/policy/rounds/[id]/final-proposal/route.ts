@@ -148,11 +148,24 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     }
 
     if (settledValues.length === 0 && changes.length === 0) {
+      // TWO DIFFERENT SITUATIONS, AND THEY NEED DIFFERENT SENTENCES.
+      //
+      // "Accept at least one change" is good advice when there are changes to
+      // accept and useless when there are none: it sends the Chairman looking
+      // for a list that does not exist. On 28 November 2026 it did exactly
+      // that, on a round whose analysis had never completed.
+      const proposed = await prisma.policyProposedChange.count({
+        where: { analysisRun: { roundId: round.id } },
+      });
       return NextResponse.json(
         {
-          error:
-            'Nothing has been accepted yet, so the revised policy would be identical to '
-            + 'the draft. Accept at least one change, or settle one open value.',
+          error: proposed === 0
+            ? 'There is nothing to build a revised policy from yet: no analysis has '
+              + 'produced a single proposed change for this round. Run the analysis '
+              + 'first and let it finish, then accept the changes you agree with.'
+            : `None of the ${proposed} proposed change(s) has been accepted yet, so the `
+              + 'revised policy would be identical to the draft. Accept at least one, or '
+              + 'settle one open value.',
         },
         { status: 400 },
       );

@@ -866,13 +866,15 @@ export default function PolicyAnalysisPage({ params }: { params: { id: string } 
               {traced.length > 0 && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
                   <p className="text-xs font-bold text-slate-900">
-                    {traced.length} citation(s) ORM read differently from the model
+                    {traced.length} thing(s) ORM corrected before showing you this
                   </p>
                   <p className="mt-1 text-[11px] text-slate-700">
-                    Support a reviewer gave in a comment rather than in an open value&rsquo;s own
-                    box, and ids copied out wrong and resolved to the one response they could
-                    have meant. Each is named below, so you can read the words yourself before
-                    accepting the recommendation.
+                    Counts taken from the database rather than from the model, support figures
+                    cut back to the responses actually cited, ids copied out wrong and resolved
+                    to the one response they could have meant, and support a reviewer gave in a
+                    comment rather than in an open value&rsquo;s own box. Each is named below.
+                    Nothing here was invented; these are the places where the record and the
+                    model disagreed, and the record won.
                   </p>
                   <ul className="mt-2 max-h-40 list-disc space-y-1 overflow-y-auto pl-5 text-[11px] text-slate-700">
                     {traced.map((c, i) => (
@@ -961,6 +963,37 @@ export default function PolicyAnalysisPage({ params }: { params: { id: string } 
       )}
 
       {/* ── Tracked changes ─────────────────────────────────────────────── */}
+      {/*
+        AN EMPTY SECTION THAT EXPLAINS ITSELF.
+
+        The Accept buttons live inside the list below, so when there are no
+        changes the whole heading vanishes and the page simply has a gap where
+        the next step should be. The Chairman then hunts for a button that was
+        never rendered, and the only other button on the page -- Generate --
+        refuses him for a reason he has no way to connect to this. Saying so
+        costs a paragraph.
+      */}
+      {changes.length === 0 && (
+        <section className="mt-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
+          <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">
+            Proposed changes
+          </h2>
+          <p className="mt-1 text-sm font-semibold text-slate-800">
+            There are none yet, which is why there is nothing here to accept.
+          </p>
+          <p className="mt-2 max-w-2xl text-xs text-slate-600">
+            Changes come from the analysis. When it has run, each one appears here on its
+            own, with <strong>Accept</strong>, <strong>Edit then accept</strong>,{' '}
+            <strong>Reject</strong> and <strong>For the meeting</strong> beside it. The
+            revised policy further down is built from the ones you accept and nothing else,
+            so it cannot be generated before this list exists.
+            {run?.status === 'VALIDATED'
+              ? ' The last run finished and proposed no change to any section.'
+              : ' Press the blue Run it again button in the card above, then leave it until it finishes.'}
+          </p>
+        </section>
+      )}
+
       {changes.length > 0 && (
         <section className="mt-5">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

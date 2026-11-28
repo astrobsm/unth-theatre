@@ -19,6 +19,13 @@
 //   support that does. The run is stored FAILED_VALIDATION with its reasons and
 //   is never rendered as findings.
 //
+//   A FACT THE SERVER OWNS IS SUBSTITUTED, not argued with. Stance counts,
+//   the size of a support figure against its own citations, and whether
+//   enough people engaged to analyse a section at all are all computed here
+//   from the rows. Where the model's copy differs, the row wins and the
+//   difference is listed. There is nothing to be gained by refusing eighty
+//   sections because one integer was mistyped.
+//
 //   A MISSING SAFETY FLAG IS CORRECTED, not rejected. The flag is protective,
 //   so the safe direction is to set it. Rejecting the whole run because one
 //   change was not flagged would discard twenty good findings to punish a
@@ -77,21 +84,40 @@ export interface SectionFacts {
 }
 
 export interface Violation {
+  /**
+   * TWO KINDS, AND ONLY TWO, AND THAT IS THE POINT.
+   *
+   * A finding that cites something which does not exist, and an analysis of a
+   * section nobody asked about. Both mean the output cannot be trusted at all,
+   * and neither can be repaired from what the server holds.
+   *
+   * Everything else that used to live in this union -- a stance count that
+   * disagreed with the rows, a support figure larger than its citations, a
+   * verdict at odds with how many people engaged -- was a fact the SERVER
+   * already knew. Refusing an eighty-section analysis because the model
+   * mistyped a number the database could supply was a refusal that protected
+   * nobody and cost the Chairman every finding in the run. Those are now
+   * corrections: the server's own figure wins, and the substitution is listed
+   * on his screen.
+   */
   kind:
   | 'wrong-section'
   | 'fabricated-response-id'
-  | 'fabricated-decision-item-id'
-  | 'stance-count-mismatch'
-  | 'should-be-insufficient'
-  | 'wrongly-declared-insufficient'
-  | 'support-exceeds-citations';
+  | 'fabricated-decision-item-id';
   /** In words, for the owner's screen. */
   detail: string;
   where?: string;
 }
 
 export interface Correction {
-  kind: 'forced-clinical-review' | 'citation-outside-decision-item' | 'repaired-citation';
+  kind:
+  | 'forced-clinical-review'
+  | 'citation-outside-decision-item'
+  | 'repaired-citation'
+  | 'clamped-support'
+  | 'corrected-stance-counts'
+  | 'forced-insufficient'
+  | 'kept-insufficient';
   detail: string;
   where: string;
 }
@@ -197,14 +223,14 @@ export function resolveCitation(
 /**
  * Check one section's analysis.
  *
- * Returns the analysis with corrections applied, or the list of violations. The
- * caller stores a violating run as FAILED_VALIDATION and shows the reasons
- * rather than retrying silently: a prompt that has started inventing support is
- * something the owner needs to know about, not something to paper over.
+ * Returns the analysis with every correction applied, or the violations that
+ * make it unusable. A violating run is stored FAILED_VALIDATION and shown with
+ * its reasons rather than retried silently: a prompt that has started inventing
+ * support is something the owner needs to know about.
  *
- * The analysis it returns has every citation RESOLVED to the real id, so what
- * is stored and shown to the committee is the row itself and never the
- * model's spelling of it.
+ * What comes back is the SERVER'S version of the analysis -- citations resolved
+ * to real ids, counts taken from the rows, support bounded by what is actually
+ * cited. The model's wording is kept; its arithmetic is not.
  */
 export function validateSectionAnalysis(
   analysis: SectionAnalysis,
@@ -219,6 +245,39 @@ export function validateSectionAnalysis(
       detail:
         `The analysis is labelled "${analysis.section_id}" but was asked about `
         + `"${facts.sectionId}".`,
+    });
+  }
+
+  // -- The verdict, judged against how many people actually engaged --------
+  let verdict = analysis.verdict;
+  /** Too few voices to recommend anything from. Findings stay; advice goes. */
+  let withholdRecommendations = false;
+
+  if (facts.engagedCount < MINIMUM_FOR_ANALYSIS && verdict !== 'insufficient_input') {
+    corrections.push({
+      kind: 'forced-insufficient',
+      detail:
+        `Only ${facts.engagedCount} reviewer(s) engaged with this section, below `
+        + `${MINIMUM_FOR_ANALYSIS}, but it was reported as "${verdict}". Shown as `
+        + 'insufficient input, and its recommendations withheld. What those reviewers '
+        + 'said is still listed, including any safety concern; a recommendation drawn '
+        + 'from one or two voices is not a committee view.',
+      where: 'verdict',
+    });
+    verdict = 'insufficient_input';
+    withholdRecommendations = true;
+  }
+
+  if (facts.engagedCount >= MINIMUM_FOR_ANALYSIS && verdict === 'insufficient_input') {
+    // Over-caution loses what the committee DID say, but nothing can be
+    // invented to replace it, and refusing the run would lose far more.
+    corrections.push({
+      kind: 'kept-insufficient',
+      detail:
+        `${facts.engagedCount} reviewers engaged with this section, which is enough to `
+        + 'analyse, but it was reported as having insufficient input. Left as the model '
+        + 'gave it; the responses are on file and this section is worth reading directly.',
+      where: 'verdict',
     });
   }
 
@@ -264,7 +323,11 @@ export function validateSectionAnalysis(
 
   const decisionItems = analysis.decision_items.map((item, i) => {
     const where = `decision item ${i + 1}`;
-    if (!facts.decisionItemIds.has(item.decision_item_id)) {
+
+    // The same repair the citations get: an open value's id is just as long
+    // and just as easy to drop a character out of.
+    const named = resolveCitation(item.decision_item_id, facts.decisionItemIds);
+    if (named === null) {
       violations.push({
         kind: 'fabricated-decision-item-id',
         detail:
@@ -273,9 +336,18 @@ export function validateSectionAnalysis(
       });
       return item;
     }
+    if (named.repaired) {
+      corrections.push({
+        kind: 'repaired-citation',
+        detail:
+          `Reported on open value "${item.decision_item_id}", which is within two `
+          + `characters of exactly one real open value in this section, "${named.id}". `
+          + 'Read as that one.',
+        where,
+      });
+    }
 
-    const allowed = facts.responseIdsByDecisionItem.get(item.decision_item_id)
-      ?? new Set<string>();
+    const allowed = facts.responseIdsByDecisionItem.get(named.id) ?? new Set<string>();
 
     const proposals = item.proposals.map((proposal, j) => {
       const place = `${where}, proposal ${j + 1}`;
@@ -283,9 +355,8 @@ export function validateSectionAnalysis(
 
       for (const id of ids) {
         // Support drawn from a section comment rather than from this open
-        // value's own box. Noted, not refused -- see the third failure mode
-        // at the top of this file. The id is real and belongs to this
-        // section, so the Chairman can open it and read what was said.
+        // value's own box. Noted, not refused -- see the header. The id is
+        // real and belongs to this section, so the Chairman can open it.
         if (!allowed.has(id)) {
           corrections.push({
             kind: 'citation-outside-decision-item',
@@ -298,63 +369,54 @@ export function validateSectionAnalysis(
         }
       }
 
-      // Support claimed beyond the citations is inflated support, and it is the
-      // number the committee would read off the page.
-      if (proposal.support > ids.length) {
-        violations.push({
-          kind: 'support-exceeds-citations',
+      // Support beyond the citations is inflated support, and it is the number
+      // the committee would read off the page. The citations are the evidence,
+      // so the citations set the figure.
+      let support = proposal.support;
+      if (support > ids.length) {
+        corrections.push({
+          kind: 'clamped-support',
           detail:
-            `Claims ${proposal.support} reviewers proposed "${proposal.value}" but `
-            + `cites ${ids.length}.`,
+            `Claimed ${support} reviewer(s) proposed "${proposal.value}" while citing `
+            + `${ids.length}. Shown as ${ids.length}, which is what can be shown.`,
           where: place,
         });
+        support = ids.length;
       }
 
-      return { ...proposal, response_ids: ids };
+      return { ...proposal, support, response_ids: ids };
     });
 
-    return { ...item, proposals };
+    const base = { ...item, decision_item_id: named.id, proposals };
+    if (!withholdRecommendations) return base;
+    return {
+      ...base,
+      recommended_value: null,
+      rationale: null,
+      status: 'committee_decision_needed' as const,
+    };
   });
 
+  // -- The counts come from the rows, always -------------------------------
   const counts = analysis.stance_counts;
   const expected = facts.stanceCounts;
   const mismatched = (['agree', 'agree_with_changes', 'disagree', 'not_my_area'] as const)
     .filter((key) => counts[key] !== expected[key]);
   if (mismatched.length > 0) {
-    violations.push({
-      kind: 'stance-count-mismatch',
+    corrections.push({
+      kind: 'corrected-stance-counts',
       detail:
-        'The stance counts do not match the responses on file: '
+        'The stance counts did not match the responses on file, so the database figures '
+        + 'are shown instead: '
         + mismatched
           .map((key) => `${key} reported as ${counts[key]}, actually ${expected[key]}`)
           .join('; ')
         + '.',
+      where: 'stance counts',
     });
   }
 
-  if (facts.engagedCount < MINIMUM_FOR_ANALYSIS && analysis.verdict !== 'insufficient_input') {
-    violations.push({
-      kind: 'should-be-insufficient',
-      detail:
-        `Only ${facts.engagedCount} reviewer(s) engaged with this section, which is `
-        + `below ${MINIMUM_FOR_ANALYSIS}, but the verdict is "${analysis.verdict}". `
-        + 'A recommendation drawn from one or two voices is not a committee view.',
-    });
-  }
-
-  if (facts.engagedCount >= MINIMUM_FOR_ANALYSIS && analysis.verdict === 'insufficient_input') {
-    // Over-caution is not harmless here: it silently drops what the committee
-    // did say, and the dashboard would show a section nobody had analysed
-    // despite the responses sitting right there.
-    violations.push({
-      kind: 'wrongly-declared-insufficient',
-      detail:
-        `${facts.engagedCount} reviewers engaged with this section, which is enough to `
-        + 'analyse, but it was reported as having insufficient input.',
-    });
-  }
-
-  // -- Corrections --------------------------------------------------------
+  // -- Changes, and the clinical flag ORM adds for itself -------------------
   const proposedChanges = analysis.proposed_changes.map((change, i) => {
     const where = `proposed change ${i + 1}`;
     const ids = mapIds(change.response_ids, where);
@@ -379,11 +441,13 @@ export function validateSectionAnalysis(
 
   const corrected: SectionAnalysis = {
     ...analysis,
+    verdict,
+    stance_counts: { ...expected },
     themes,
     critical_concerns: criticalConcerns,
     unit_conflicts: unitConflicts,
     decision_items: decisionItems,
-    proposed_changes: proposedChanges,
+    proposed_changes: withholdRecommendations ? [] : proposedChanges,
   };
 
   if (violations.length > 0) return { ok: false, violations, corrections };

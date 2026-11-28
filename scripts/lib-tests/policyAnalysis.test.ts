@@ -143,8 +143,10 @@ describe('invented support is REFUSED', () => {
     expect(result.violations.map((v) => v.kind)).toContain('fabricated-response-id');
   });
 
-  it('rejects support claimed beyond the citations', () => {
-    // Inflated support is the number the committee would read off the page.
+  it('CLAMPS support claimed beyond the citations, and says it did', () => {
+    // Inflated support is the number the committee would read off the page,
+    // so it cannot stand -- but the citations are the evidence and the server
+    // can count them, so the figure is corrected rather than the run refused.
     const result = validateSectionAnalysis(
       analysis({
         decision_items: [{
@@ -158,9 +160,10 @@ describe('invented support is REFUSED', () => {
       }) as never,
       facts(),
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.violations.map((v) => v.kind)).toContain('support-exceeds-citations');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.analysis.decision_items[0].proposals[0].support).toBe(1);
+    expect(result.corrections.map((c) => c.kind)).toContain('clamped-support');
   });
 
   it('rejects an open value that is not in this section', () => {
@@ -193,47 +196,63 @@ describe('invented support is REFUSED', () => {
   });
 });
 
-describe('counts must match the database exactly', () => {
-  it('rejects a stance count that disagrees with the rows', () => {
+describe('the counts on the page come from the rows, not from the model', () => {
+  it('replaces a stance count that disagrees with the rows', () => {
+    // The server holds the answer. Refusing eighty sections because one
+    // integer was mistyped protected nobody and cost the Chairman everything.
     const result = validateSectionAnalysis(
       analysis({
         stance_counts: { agree: 3, agree_with_changes: 2, disagree: 1, not_my_area: 0 },
       }) as never,
       facts(),
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.violations[0].kind).toBe('stance-count-mismatch');
-    expect(result.violations[0].detail).toContain('agree reported as 3, actually 1');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.analysis.stance_counts).toEqual(facts().stanceCounts);
+    const noted = result.corrections.find((c) => c.kind === 'corrected-stance-counts');
+    expect(noted?.detail).toContain('agree reported as 3, actually 1');
   });
 
-  it('names every field that disagrees, not just the first', () => {
+  it('names every field that disagreed, not just the first', () => {
     const result = validateSectionAnalysis(
       analysis({
         stance_counts: { agree: 9, agree_with_changes: 9, disagree: 1, not_my_area: 0 },
       }) as never,
       facts(),
     );
-    if (result.ok) throw new Error('expected a violation');
-    expect(result.violations[0].detail).toContain('agree reported as 9');
-    expect(result.violations[0].detail).toContain('agree_with_changes reported as 9');
+    if (!result.ok) throw new Error('expected this to pass');
+    const noted = result.corrections.find((c) => c.kind === 'corrected-stance-counts');
+    expect(noted?.detail).toContain('agree reported as 9');
+    expect(noted?.detail).toContain('agree_with_changes reported as 9');
   });
 });
 
 describe('too few voices is not a committee view', () => {
-  it(`refuses a recommendation below ${MINIMUM_FOR_ANALYSIS} engaged reviewers`, () => {
+  it(`WITHHOLDS a recommendation below ${MINIMUM_FOR_ANALYSIS} engaged reviewers`, () => {
+    // The protection is that no advice is offered, not that the run dies. How
+    // many engaged is a number the server counted; it simply applies it.
     const result = validateSectionAnalysis(
       analysis({
         stance_counts: { agree: 1, agree_with_changes: 1, disagree: 0, not_my_area: 0 },
+        critical_concerns: [{
+          type: 'patient_safety', summary: 'One nurse objected.', response_ids: ['r1'],
+        }],
       }) as never,
       facts({
         engagedCount: 2,
         stanceCounts: { agree: 1, agree_with_changes: 1, disagree: 0, not_my_area: 0 },
       }),
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.violations.map((v) => v.kind)).toContain('should-be-insufficient');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.analysis.verdict).toBe('insufficient_input');
+    expect(result.analysis.proposed_changes).toHaveLength(0);
+    expect(result.analysis.decision_items[0].recommended_value).toBeNull();
+    expect(result.analysis.decision_items[0].status).toBe('committee_decision_needed');
+    expect(result.corrections.map((c) => c.kind)).toContain('forced-insufficient');
+    // A LONE SAFETY OBJECTION SURVIVES. It is the one thing this module exists
+    // to stop being averaged away, and withholding advice must not bury it.
+    expect(result.analysis.critical_concerns).toHaveLength(1);
   });
 
   it('accepts insufficient_input when that is genuinely the case', () => {
@@ -256,14 +275,16 @@ describe('too few voices is not a committee view', () => {
     expect(result.ok).toBe(true);
   });
 
-  it('also refuses over-caution, because it silently drops what WAS said', () => {
+  it('flags over-caution, since nothing can be invented to replace it', () => {
+    // It does silently drop what WAS said -- but refusing the run drops that
+    // AND seventy-nine other sections, so it is reported, not punished.
     const result = validateSectionAnalysis(
       analysis({ verdict: 'insufficient_input' }) as never,
       facts(),
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.violations.map((v) => v.kind)).toContain('wrongly-declared-insufficient');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.corrections.map((c) => c.kind)).toContain('kept-insufficient');
   });
 
   it('does not count "not my area" as engagement', () => {
@@ -281,6 +302,24 @@ describe('too few voices is not a committee view', () => {
       f,
     );
     expect(result.ok).toBe(true);
+  });
+});
+
+describe('only two things may refuse a whole run', () => {
+  it('names them, so a third cannot be added without a decision', () => {
+    // Every other check in this file corrects. Adding a refusal means
+    // deciding that eighty analysed sections are worth discarding for it.
+    const code = read('src/lib/policy/analysis/validate.ts');
+    const union = code.slice(
+      code.indexOf('export interface Violation {'),
+      code.indexOf('export interface Correction {'),
+    );
+    expect(union).toContain("'wrong-section'");
+    expect(union).toContain("'fabricated-response-id'");
+    expect(union).toContain("'fabricated-decision-item-id'");
+    expect(union).not.toContain("'stance-count-mismatch'");
+    expect(union).not.toContain("'support-exceeds-citations'");
+    expect(union).not.toContain("'should-be-insufficient'");
   });
 });
 
@@ -421,8 +460,8 @@ describe('support given in prose is RECORDED, not refused', () => {
   });
 
   it('does not let the recorded citation inflate the number on the page', () => {
-    // The guard that survives: support beyond the citations is still refused,
-    // so a proposal can never claim more backing than it names.
+    // The guard that survives: the figure can never exceed the citations, so
+    // a proposal cannot claim more backing than it names.
     const result = validateSectionAnalysis(
       analysis({
         decision_items: [{
@@ -436,9 +475,9 @@ describe('support given in prose is RECORDED, not refused', () => {
       }) as never,
       facts(),
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.violations.map((v) => v.kind)).toContain('support-exceeds-citations');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.analysis.decision_items[0].proposals[0].support).toBe(1);
   });
 
   it('tells the model which ids answered each open value', () => {
