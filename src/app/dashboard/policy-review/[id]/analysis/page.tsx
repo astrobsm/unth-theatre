@@ -41,6 +41,7 @@ import {
 } from 'lucide-react';
 
 import PolicyMarkdown from '@/components/policy/PolicyMarkdown';
+import { watClock, watDay } from '@/lib/watDay';
 
 interface LivePreview {
   coverage: {
@@ -142,6 +143,28 @@ interface Run {
 
 interface SectionRef { id: string; number: string | null; title: string }
 
+/**
+ * What this ROUND has cost, across every run it has ever paid for.
+ *
+ * The ceiling bounds one run, and a refused run cannot be resumed, so each
+ * press after a refusal starts a fresh run with a fresh ceiling. The screen
+ * showed only the latest, which is how a committee round ran up a bill its
+ * owner could not account for.
+ */
+interface Spend {
+  runs: number;
+  costCents: number;
+  inputTokens: number;
+  outputTokens: number;
+  history: Array<{
+    id: string;
+    status: string;
+    startedAt: string;
+    promptVersion: string;
+    costCents: number | null;
+  }>;
+}
+
 const DECISION_TONE: Record<Decision, string> = {
   PENDING: 'border-slate-200',
   ACCEPTED: 'border-emerald-300 bg-emerald-50/40',
@@ -153,10 +176,19 @@ const DECISION_TONE: Record<Decision, string> = {
 const money = (cents: number | null) =>
   cents == null ? '—' : `$${(cents / 100).toFixed(2)}`;
 
+/**
+ * A run's date and time, in WAT.
+ *
+ * NOT toLocaleString: that reads the DEVICE clock, so the same run would be
+ * stamped differently on two handsets in the same theatre.
+ */
+const whenRun = (iso: string) => `${watDay(iso)} ${watClock(iso)}`;
+
 export default function PolicyAnalysisPage({ params }: { params: { id: string } }) {
   const [run, setRun] = useState<Run | null>(null);
   const [changes, setChanges] = useState<Change[]>([]);
   const [sections, setSections] = useState<SectionRef[]>([]);
+  const [spend, setSpend] = useState<Spend | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -223,6 +255,7 @@ export default function PolicyAnalysisPage({ params }: { params: { id: string } 
       setRun(body.run ?? null);
       setChanges(body.changes ?? []);
       setSections(body.sections ?? []);
+      setSpend(body.spend ?? null);
       setError(null);
     } catch {
       setError('Could not load the analysis.');
@@ -831,6 +864,40 @@ export default function PolicyAnalysisPage({ params }: { params: { id: string } 
             )}
           </span>
         </p>
+
+        {spend != null && spend.runs > 0 && (
+          <details className="mt-2 rounded-lg border border-slate-200 bg-white p-2.5">
+            <summary className="cursor-pointer text-[11px] font-bold text-slate-900">
+              This round has cost {money(spend.costCents)} altogether, over{' '}
+              {spend.runs} run(s) — tap to see each one
+            </summary>
+            <p className="mt-1.5 text-[11px] text-slate-600">
+              The ceiling applies to one run. A run that is refused cannot be resumed, so
+              the next press starts a new one with its own ceiling. This is every run this
+              round has paid for, newest last.
+            </p>
+            <ul className="mt-2 space-y-1">
+              {spend.history.map((h) => (
+                <li
+                  key={h.id}
+                  className="flex items-baseline justify-between gap-3 border-b border-slate-100 pb-1 text-[11px] last:border-0"
+                >
+                  <span className="text-slate-700">
+                    {whenRun(h.startedAt)}{' '}
+                    <span className="text-slate-500">
+                      {h.status.toLowerCase().replace(/_/g, ' ')} · {h.promptVersion}
+                    </span>
+                  </span>
+                  <span className="shrink-0 font-bold text-slate-900">{money(h.costCents)}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[11px] text-slate-600">
+              These are ORM&rsquo;s own figures, from the tokens each run reported. The
+              account&rsquo;s authoritative total is at console.anthropic.com under Usage.
+            </p>
+          </details>
+        )}
 
         {run?.status === 'FAILED_VALIDATION' && (
           <div className="mt-3 rounded-lg border-2 border-rose-300 bg-rose-50 p-3">

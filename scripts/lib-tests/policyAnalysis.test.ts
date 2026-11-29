@@ -1008,6 +1008,52 @@ describe('the run survives being cut off, without paying twice', () => {
     expect(run).toContain('!alreadyDone.has(i.sectionId)');
   });
 
+  it('resumes a run the API stopped, because those sections were PAID FOR', () => {
+    // A rate limit, an overloaded model, an account out of credit: none of
+    // them says anything about the sections already banked on that run. On
+    // 29 Nov 2026 the Committee's round reached 67 of 80 -- about $5.60 --
+    // and an empty account marked the run FAILED_API, which made every one of
+    // those sections unreachable and the next press a second full bill.
+    expect(run).toContain("status: { in: ['RUNNING', 'FAILED_API'] }");
+    // And it must be put back to work, or the page keeps showing last time's
+    // complaint over a run that is now going again.
+    expect(run).toMatch(/if \(resumable\) \{[\s\S]{0,400}status: 'RUNNING', finishedAt: null/);
+  });
+
+  it('does NOT resume a run that was refused on validation', () => {
+    // Different case entirely: there the OUTPUT is what is in doubt, so
+    // carrying on from it would build on the thing that was refused.
+    expect(run).not.toContain("'FAILED_VALIDATION', 'RUNNING'");
+    expect(run).not.toContain("'RUNNING', 'FAILED_VALIDATION'");
+    expect(run).not.toContain("status: { in: ['RUNNING', 'FAILED_API', 'FAILED_VALIDATION'] }");
+  });
+
+  it('says an empty account in words, not as the API\'s raw JSON', () => {
+    // The Chairman was shown `400 {"type":"error","error":{...}}` and could
+    // not tell a fault in the analysis from a bill that needs paying.
+    expect(run).toContain('credit balance is too low');
+    expect(run).toContain('console.anthropic.com');
+    expect(run).toContain('nothing further was charged');
+  });
+
+  it('shows what the WHOLE ROUND has cost, not only the last run', () => {
+    // The ceiling bounds ONE run, and a refused run starts a new one with a
+    // fresh ceiling. Four runs later the owner could not say what the evening
+    // had cost without opening the Anthropic console, and said so.
+    expect(route).toContain('const spendRuns = await prisma.policyAnalysisRun.findMany');
+    expect(route).toContain('roundId: params.id');
+    expect(route).toContain('{ run, changes, sections, spend }');
+    expect(page).toContain('This round has cost');
+    expect(page).toContain('spend.history.map');
+  });
+
+  it('stamps each run in WAT, never off the device clock', () => {
+    // Two handsets in the same theatre must not date the same run differently.
+    expect(page).toContain('watClock');
+    expect(page).not.toContain('toLocaleDateString');
+    expect(page).not.toContain('toLocaleTimeString');
+  });
+
   it('carries the spend forward, so the ceiling bounds the whole analysis', () => {
     // Otherwise a run resumed five times could spend five times the cap with
     // no single slice noticing.

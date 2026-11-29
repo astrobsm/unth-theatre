@@ -96,8 +96,36 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
       select: { id: true, number: true, title: true },
     });
 
+    // WHAT THIS ROUND HAS COST ALTOGETHER, not what the last run cost.
+    //
+    // The ceiling bounds ONE run. A run refused on validation cannot be
+    // resumed, so the next press starts a new run at zero, with its own
+    // ceiling -- and the screen only ever showed the latest. Three refusals
+    // and a resumed run later, the Chairman had no way to find out what the
+    // evening had cost him without opening the Anthropic console. He said so.
+    const spendRuns = await prisma.policyAnalysisRun.findMany({
+      where: { roundId: params.id },
+      orderBy: { startedAt: 'asc' },
+      select: {
+        id: true,
+        status: true,
+        startedAt: true,
+        promptVersion: true,
+        costCents: true,
+        inputTokens: true,
+        outputTokens: true,
+      },
+    });
+    const spend = {
+      runs: spendRuns.length,
+      costCents: spendRuns.reduce((t, r) => t + (r.costCents ?? 0), 0),
+      inputTokens: spendRuns.reduce((t, r) => t + (r.inputTokens ?? 0), 0),
+      outputTokens: spendRuns.reduce((t, r) => t + (r.outputTokens ?? 0), 0),
+      history: spendRuns,
+    };
+
     return NextResponse.json(
-      { run, changes, sections },
+      { run, changes, sections, spend },
       { headers: { 'Cache-Control': 'no-store' } },
     );
   } catch (err) {

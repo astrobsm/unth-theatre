@@ -24,6 +24,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 
+import { Prisma } from '@prisma/client';
+
 import prisma from '@/lib/prisma';
 
 import {
@@ -251,16 +253,36 @@ export async function runPolicyAnalysis(opts: {
   // Resume the run already under way on this exact input, if there is one. The
   // hash is what makes that safe: a different hash means the committee answered
   // more in between, which is a different analysis and starts afresh.
+  //
+  // FAILED_API COUNTS AS RESUMABLE, and that is not a detail. A run stopped by
+  // the API itself -- a rate limit, an overloaded model, an account out of
+  // credit -- is holding sections that have already been PAID FOR, banked in
+  // its own output. Treating it as finished threw all of them away and charged
+  // the hospital for them a second time on the next press. On 29 November 2026
+  // the Committee's round reached 67 of 80 sections, about five dollars and
+  // sixty cents of work, and an empty account stranded every one of them.
+  //
+  // FAILED_VALIDATION stays unresumable, deliberately. There the output itself
+  // is what is in doubt, so continuing from it would build on the thing that
+  // was refused.
   const resumable = await prisma.policyAnalysisRun.findFirst({
     where: {
       roundId: opts.roundId,
-      status: 'RUNNING',
+      status: { in: ['RUNNING', 'FAILED_API'] },
       inputSnapshotHash: snapshot,
       promptVersion: PROMPT_VERSION,
     },
     orderBy: { startedAt: 'desc' },
     select: { id: true, output: true, inputTokens: true, outputTokens: true },
   });
+
+  if (resumable) {
+    // It is under way again, and last time's complaint is no longer the news.
+    await prisma.policyAnalysisRun.update({
+      where: { id: resumable.id },
+      data: { status: 'RUNNING', finishedAt: null, validationErrors: Prisma.DbNull },
+    });
+  }
 
   const run = resumable
     ?? (await prisma.policyAnalysisRun.create({
@@ -813,6 +835,20 @@ export async function runPolicyAnalysis(opts: {
       return fail('FAILED_API', 'Could not reach the Anthropic API.', [], []);
     }
     if (error instanceof Anthropic.APIError) {
+      // An empty account is not a fault in the analysis, and showing the raw
+      // JSON of a 400 makes it look like one. Say what happened and what to
+      // do: this one is settled in a browser, not in the code.
+      if (/credit balance is too low/i.test(error.message)) {
+        return fail(
+          'FAILED_API',
+          'The hospital\'s Anthropic account has run out of credit, so nothing further '
+          + 'was sent and nothing further was charged. Everything analysed so far is '
+          + 'saved. Add credit at console.anthropic.com under Plans & Billing, then '
+          + 'press Run again and it will carry on from where it stopped.',
+          [],
+          [],
+        );
+      }
       return fail('FAILED_API', `Anthropic API error ${error.status}: ${error.message}`, [], []);
     }
     console.error('[policy/analysis] unexpected failure', error);
