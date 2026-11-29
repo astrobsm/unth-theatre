@@ -1047,6 +1047,27 @@ describe('the run survives being cut off, without paying twice', () => {
     expect(page).toContain('spend.history.map');
   });
 
+  it('leaves room to WRITE the answer after thinking about it', () => {
+    // At high effort the reasoning is charged to the same budget as the JSON,
+    // so too small a number does not produce a shorter answer -- it produces
+    // a truncated one, reported by the SDK as "Unterminated string in JSON at
+    // position 6026". Six kilobytes is not a limit; it is where the budget
+    // ran out. 16000 ended a slice that had cost $5.95 on 29 Nov 2026.
+    //
+    // Unused tokens are never billed, so a budget set low saves nothing at
+    // all and throws away whole slices.
+    const maxTokens = Number(run.match(/const MAX_TOKENS = ([\d_]+);/)![1].replace(/_/g, ''));
+    expect(maxTokens).toBeGreaterThanOrEqual(32000);
+  });
+
+  it('treats a truncated reply as one section to redo, not a failed run', () => {
+    // The SDK raises this while PARSING, so it is not an APIError and fell
+    // straight past the transient check into "fail the whole run" -- taking
+    // every section the slice had already analysed and paid for with it.
+    expect(run).toContain('parse structured output');
+    expect(run).toMatch(/leaveForNextSlice[\s\S]{0,600}parse structured output/);
+  });
+
   it('bounds the ROUND at fifteen dollars, not just each run of it', () => {
     // The per-run ceiling cannot see the round. A refused run is not
     // resumable, so each press after a refusal opens a new run with a fresh

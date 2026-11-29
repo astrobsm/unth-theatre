@@ -87,7 +87,22 @@ const DEFAULT_ROUND_MAX_CENTS = 1500;
 /** How many section calls run at once. */
 const CONCURRENCY = 4;
 
-const MAX_TOKENS = 16000;
+/**
+ * The output budget for one call. THINKING COMES OUT OF THIS.
+ *
+ * At `effort: 'high'` the model's reasoning is charged to the same budget as
+ * the JSON it then has to write, so a hard section can think its way through
+ * most of the allowance and stop in the middle of a string. The SDK reports
+ * that while PARSING -- "Unterminated string in JSON at position 6026" -- and
+ * the position is the giveaway: six kilobytes is nothing like a limit, it is
+ * where the money ran out.
+ *
+ * This was 16000, and on 29 November 2026 it ended a slice of the Committee's
+ * round that had already cost $5.95. Doubled. Unused tokens cost nothing --
+ * only what is generated is billed -- so a budget set too low buys no savings
+ * whatever and throws away whole slices.
+ */
+const MAX_TOKENS = 32000;
 
 /**
  * Stop starting new section calls after this long and hand back, so the caller
@@ -223,6 +238,11 @@ const ranOutOfTime = (err: unknown): boolean =>
  */
 const leaveForNextSlice = (err: unknown): boolean => {
   if (ranOutOfTime(err)) return true;
+  // A reply that arrived truncated. The SDK raises this while parsing, so it
+  // is NOT an APIError and fell straight through to "fail the whole run",
+  // taking with it every section the slice had already analysed and paid for.
+  // One section coming back cut off is worth exactly one section's retry.
+  if (err instanceof Error && /parse structured output/i.test(err.message)) return true;
   if (err instanceof Anthropic.APIError && typeof err.status === 'number') {
     return err.status === 408 || err.status === 409 || err.status === 429
       || err.status >= 500;
