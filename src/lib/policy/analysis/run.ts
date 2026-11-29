@@ -345,8 +345,12 @@ export async function runPolicyAnalysis(opts: {
   // one the platform killed. A killed slice leaves no code behind to tidy up,
   // so the beat simply stops and the row goes stale within one interval --
   // which is the behaviour the concurrency guard was always written for.
+  // The last beat is kept, because the slice has to wait for it before it can
+  // declare itself finished: a beat whose write lands AFTER that would make
+  // the row look alive again, and refuse the next slice.
+  let lastBeat: Promise<unknown> = Promise.resolve();
   const heartbeat = setInterval(() => {
-    prisma.policyAnalysisRun
+    lastBeat = prisma.policyAnalysisRun
       .update({ where: { id: run.id }, data: { status: 'RUNNING' } })
       .catch(() => undefined);
   }, HEARTBEAT_MS);
@@ -823,5 +827,30 @@ export async function runPolicyAnalysis(opts: {
     // stop claiming to be alive -- otherwise the next press is refused with
     // "an analysis is already running" for twenty seconds of nothing.
     clearInterval(heartbeat);
+
+    // AND CLEARING THE INTERVAL IS NOT ENOUGH. It stops the BEAT; it does not
+    // make the row look idle. `updatedAt` is @updatedAt, so the last beat --
+    // and the write that banked this slice's sections, which happens as the
+    // slice ends -- leaves it a second or two old, and the page's next slice
+    // arrives milliseconds after that. The guard read its own caller as a
+    // concurrent request and refused it, every time, so every press bought
+    // exactly one slice and then stopped. The Committee's round sat at 67 of
+    // 80 for an evening on that.
+    //
+    // So say plainly that nothing is in flight any more, by pushing the row's
+    // timestamp back past the guard's window. It cannot be said through the
+    // model: Prisma overwrites @updatedAt with now() on every write it makes.
+    // Nothing else reads this column -- the sync lane deliberately does not
+    // (`src/lib/sync/earliestWins.ts`) -- so moving it costs nothing.
+    try {
+      await lastBeat;
+      await prisma.$executeRawUnsafe(
+        'UPDATE "policy_analysis_runs" SET "updatedAt" = NOW() - INTERVAL \'60 seconds\' WHERE "id" = $1',
+        run.id,
+      );
+    } catch {
+      // Not worth failing a finished slice over. The page retries a refusal
+      // now rather than giving up, so the worst case is a short wait.
+    }
   }
 }

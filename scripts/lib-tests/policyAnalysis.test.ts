@@ -945,6 +945,50 @@ describe('the run survives being cut off, without paying twice', () => {
     expect(run).toMatch(/\}\s*finally\s*\{[\s\S]*clearInterval\(heartbeat\);[\s\S]*\}/);
   });
 
+  it('says the slice is OVER, instead of only stopping the beat', () => {
+    // This is the one that cost an evening. Stopping the interval stops the
+    // beat but leaves updatedAt a second or two old -- the last beat, and the
+    // write that banks the slice's sections as it ends -- and the page's next
+    // slice arrives milliseconds later. The guard read the page's own loop as
+    // a concurrent request and refused it, EVERY time, so one press bought
+    // exactly one slice. The round sat at 67 of 80 all evening.
+    //
+    // Prisma overwrites an @updatedAt column on every write it makes, so the
+    // row can only be stood down in raw SQL.
+    expect(run).toContain('SET "updatedAt" = NOW() - INTERVAL');
+    // And it must outlast the guard's own window, or it settles nothing.
+    const backdated = Number(run.match(/NOW\(\) - INTERVAL \\?'(\d+) seconds/)![1]) * 1000;
+    const window = Number(route.match(/Date\.now\(\) - ([\d_]+)/)![1].replace(/_/g, ''));
+    expect(backdated).toBeGreaterThan(window);
+  });
+
+  it('waits for the last beat, so it cannot land after the stand-down', () => {
+    // A beat fired a moment before clearInterval still has a write in flight.
+    // Landing after the backdate, it makes the row look alive again and the
+    // deadlock returns, intermittently -- which is worse than always.
+    expect(run).toContain('let lastBeat');
+    expect(run).toContain('await lastBeat;');
+    expect(run.indexOf('await lastBeat;'))
+      .toBeLessThan(run.indexOf('SET "updatedAt" = NOW()'));
+  });
+
+  it('WAITS when a slice really is in flight, rather than giving up', () => {
+    // 409 is the one refusal that means "the work is happening" -- a second
+    // tab, or a press while the previous slice is still working. Abandoning
+    // the loop there leaves the run half-done and still looking alive, with
+    // the progress bar frozen at a number that never moves again.
+    expect(page).toContain('res.status === 409');
+    expect(page).toContain('MAX_WAITS');
+    expect(page).toContain('slice -= 1');
+    // Bounded: an unbounded wait against a paid API is a bill nobody agreed to.
+    const waits = Number(page.match(/const MAX_WAITS = (\d+);/)![1]);
+    const waitMs = Number(page.match(/const WAIT_MS = ([\d_]+);/)![1].replace(/_/g, ''));
+    expect(waits).toBeGreaterThan(0);
+    // Long enough together to outlast a whole slice that the platform killed
+    // without tidying up after itself.
+    expect(waits * waitMs).toBeGreaterThanOrEqual(60_000);
+  });
+
   it('banks the expensive pass BEFORE the cheap ones can fail', () => {
     // The per-section calls are the bill. If the cross-section or synthesis
     // call is cut off, those must already be stored.

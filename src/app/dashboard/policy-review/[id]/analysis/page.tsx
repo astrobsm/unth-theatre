@@ -254,10 +254,33 @@ export default function PolicyAnalysisPage({ params }: { params: { id: string } 
     setProgress(null);
 
     const MAX_SLICES = 20;
+    // A refusal because a slice is already in flight is the one failure worth
+    // WAITING through rather than giving up on: the work is going on, this
+    // page simply asked a moment too early, or a second tab is mid-slice.
+    // Giving up left the run half-finished and still looking alive.
+    const MAX_WAITS = 12;
+    const WAIT_MS = 7_000;
+    let waits = 0;
     try {
       for (let slice = 0; slice < MAX_SLICES; slice += 1) {
         const res = await fetch(`/api/policy/rounds/${params.id}/analysis`, { method: 'POST' });
         const body = await res.json();
+
+        if (res.status === 409) {
+          waits += 1;
+          if (waits > MAX_WAITS) {
+            setRunError(
+              'Another run of this analysis has been working for several minutes and this '
+              + 'page cannot start a slice while it does. What has been analysed is saved. '
+              + 'Close any other tab showing this page, wait a minute, then press Run again.',
+            );
+            await load();
+            return;
+          }
+          slice -= 1; // waiting is not a slice, and must not use one up
+          await new Promise((resolve) => { setTimeout(resolve, WAIT_MS); });
+          continue;
+        }
 
         if (!res.ok) {
           setRunError(body?.error ?? 'The analysis could not be run.');
