@@ -1047,6 +1047,45 @@ describe('the run survives being cut off, without paying twice', () => {
     expect(page).toContain('spend.history.map');
   });
 
+  it('bounds the ROUND at fifteen dollars, not just each run of it', () => {
+    // The per-run ceiling cannot see the round. A refused run is not
+    // resumable, so each press after a refusal opens a new run with a fresh
+    // ceiling -- four runs in an evening was four ceilings and about $10.65,
+    // every one of them individually within its limit.
+    const roundCap = Number(run.match(/const DEFAULT_ROUND_MAX_CENTS = (\d+);/)![1]);
+    expect(roundCap).toBe(1500);
+    const perRun = Number(run.match(/const DEFAULT_MAX_CENTS = (\d+);/)![1]);
+    // A round that cannot afford one run of itself would refuse everything.
+    expect(roundCap).toBeGreaterThan(perRun);
+    expect(run).toContain('POLICY_ANALYSIS_ROUND_MAX_CENTS');
+  });
+
+  it('counts the OTHER runs of the round, and not this one twice', () => {
+    // This run's own carried spend is already in spend(); adding its stored
+    // costCents again would refuse a round at half its real limit.
+    expect(run).toContain('id: { not: run.id }');
+    expect(run).toContain('_sum: { costCents: true }');
+    expect(run).toContain('const roundSpend = () => roundSpentBefore + spend();');
+  });
+
+  it('refuses a round over its limit BEFORE sending, and again while spending', () => {
+    // Before, because a ceiling hit after the money has gone is not a
+    // ceiling. And again as it charges, because the estimate is an estimate.
+    expect(run).toContain('roundSpentBefore + estimate > roundCeiling');
+    expect(run).toContain('roundSpend() > roundCeiling');
+    // Refusing must not cost the sections already banked. FAILED_API is
+    // resumable, so a raised limit carries straight on.
+    expect(run).toContain('analysed so far is saved');
+  });
+
+  it('shows the round limit beside the round total', () => {
+    // A total with no limit next to it tells the Chairman nothing about when
+    // the next press will be refused.
+    expect(route).toContain('ceilingCents: roundMaxCents()');
+    expect(page).toContain('spend.ceilingCents');
+    expect(page).toContain('of the');
+  });
+
   it('stamps each run in WAT, never off the device clock', () => {
     // Two handsets in the same theatre must not date the same run differently.
     expect(page).toContain('watClock');

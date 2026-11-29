@@ -13,7 +13,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import prisma from '@/lib/prisma';
 import { requirePolicyOwner, requirePolicyViewer } from '@/lib/policy/guard';
-import { runPolicyAnalysis } from '@/lib/policy/analysis/run';
+import { roundMaxCents, runPolicyAnalysis } from '@/lib/policy/analysis/run';
 
 export const dynamic = 'force-dynamic';
 /**
@@ -122,6 +122,7 @@ export async function GET(_request: NextRequest, { params }: { params: { id: str
       inputTokens: spendRuns.reduce((t, r) => t + (r.inputTokens ?? 0), 0),
       outputTokens: spendRuns.reduce((t, r) => t + (r.outputTokens ?? 0), 0),
       history: spendRuns,
+      ceilingCents: roundMaxCents(),
     };
 
     return NextResponse.json(

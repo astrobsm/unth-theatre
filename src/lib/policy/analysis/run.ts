@@ -68,6 +68,22 @@ const CENTS_PER_M_OUTPUT = 2000;
 /** Default ceiling for one run: five US dollars. */
 const DEFAULT_MAX_CENTS = 500;
 
+/**
+ * What a whole ROUND may spend, across every run it ever starts. $15.00.
+ *
+ * The per-run ceiling cannot see this and never could. A run refused on
+ * validation is not resumable, so each press after a refusal opens a NEW run
+ * with a FRESH ceiling -- four runs in an evening is four ceilings, which is
+ * four times the figure anyone agreed to. On 29 November 2026 the Committee's
+ * round had cost about $10.65 over four runs, each one individually inside
+ * its limit, and the owner had no way to see the total.
+ *
+ * Set by the Chairman at fifteen dollars on 29 November 2026. Raise it with
+ * POLICY_ANALYSIS_ROUND_MAX_CENTS, deliberately, when a round genuinely needs
+ * more -- the refusal says so and names both figures.
+ */
+const DEFAULT_ROUND_MAX_CENTS = 1500;
+
 /** How many section calls run at once. */
 const CONCURRENCY = 4;
 
@@ -126,6 +142,12 @@ const HEARTBEAT_MS = 10_000;
 const maxCents = (): number => {
   const raw = Number(process.env.POLICY_ANALYSIS_MAX_CENTS);
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_MAX_CENTS;
+};
+
+/** Exported so the screen can show the round's limit beside its total. */
+export const roundMaxCents = (): number => {
+  const raw = Number(process.env.POLICY_ANALYSIS_ROUND_MAX_CENTS);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_ROUND_MAX_CENTS;
 };
 
 const centsFor = (inputTokens: number, outputTokens: number): number =>
@@ -318,6 +340,16 @@ export async function runPolicyAnalysis(opts: {
   const todo = inputs.filter((i) => !alreadyDone.has(i.sectionId));
 
   const spend = () => centsFor(usage.inputTokens, usage.outputTokens);
+
+  // What every OTHER run on this round has already cost. This run's own
+  // carried spend is excluded, because `spend()` already holds it.
+  const roundCeiling = roundMaxCents();
+  const roundSpentBefore = (await prisma.policyAnalysisRun.aggregate({
+    where: { roundId: opts.roundId, id: { not: run.id } },
+    _sum: { costCents: true },
+  }))._sum.costCents ?? 0;
+  const roundSpend = () => roundSpentBefore + spend();
+
   const chargeAndCheck = (u?: { input_tokens?: number; output_tokens?: number } | null) => {
     usage.inputTokens += u?.input_tokens ?? 0;
     usage.outputTokens += u?.output_tokens ?? 0;
@@ -325,6 +357,15 @@ export async function runPolicyAnalysis(opts: {
       throw new BudgetExceeded(
         `The run passed its ceiling of ${(ceiling / 100).toFixed(2)} US dollars after `
         + `${Math.round(spend())} cents. Nothing further was sent.`,
+      );
+    }
+    if (roundSpend() > roundCeiling) {
+      throw new BudgetExceeded(
+        `This ROUND has now cost ${(roundSpend() / 100).toFixed(2)} US dollars across `
+        + `every run of it, which is past the round ceiling of `
+        + `${(roundCeiling / 100).toFixed(2)}. Nothing further was sent, and everything `
+        + 'analysed so far is saved. Raise POLICY_ANALYSIS_ROUND_MAX_CENTS if more '
+        + 'spending on this round is intended.',
       );
     }
   };
@@ -413,6 +454,22 @@ export async function runPolicyAnalysis(opts: {
         + `across ${inputs.length} section(s), above the ceiling of `
         + `${(ceiling / 100).toFixed(2)}. Raise POLICY_ANALYSIS_MAX_CENTS if that is `
         + 'acceptable. Nothing further was sent.',
+        [],
+        [],
+      );
+    }
+
+    // And the same question asked of the ROUND, before a penny is spent. The
+    // point of a round ceiling is to be hit BEFORE the money goes, not after.
+    if (roundSpentBefore + estimate > roundCeiling) {
+      return await fail(
+        'FAILED_API',
+        `Earlier runs of this round have cost ${(roundSpentBefore / 100).toFixed(2)} US `
+        + `dollars, and this pass is estimated at about ${(estimate / 100).toFixed(2)} `
+        + `more, which together pass the round ceiling of `
+        + `${(roundCeiling / 100).toFixed(2)}. Nothing was sent and nothing was charged. `
+        + 'Everything analysed so far is saved. Raise POLICY_ANALYSIS_ROUND_MAX_CENTS if '
+        + 'more spending on this round is intended.',
         [],
         [],
       );

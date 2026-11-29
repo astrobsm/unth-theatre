@@ -156,6 +156,8 @@ interface Spend {
   costCents: number;
   inputTokens: number;
   outputTokens: number;
+  /** What this round may spend in total, across every run of it. */
+  ceilingCents: number;
   history: Array<{
     id: string;
     status: string;
@@ -868,13 +870,26 @@ export default function PolicyAnalysisPage({ params }: { params: { id: string } 
         {spend != null && spend.runs > 0 && (
           <details className="mt-2 rounded-lg border border-slate-200 bg-white p-2.5">
             <summary className="cursor-pointer text-[11px] font-bold text-slate-900">
-              This round has cost {money(spend.costCents)} altogether, over{' '}
-              {spend.runs} run(s) — tap to see each one
+              This round has cost {money(spend.costCents)} of the{' '}
+              {money(spend.ceilingCents)} allowed, over {spend.runs} run(s) — tap to see
+              each one
             </summary>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+              <div
+                className={`h-full rounded-full ${
+                  spend.costCents >= spend.ceilingCents ? 'bg-rose-500' : 'bg-slate-500'
+                }`}
+                style={{
+                  width: `${Math.min(100, (spend.costCents / Math.max(1, spend.ceilingCents)) * 100)}%`,
+                }}
+              />
+            </div>
             <p className="mt-1.5 text-[11px] text-slate-600">
-              The ceiling applies to one run. A run that is refused cannot be resumed, so
-              the next press starts a new one with its own ceiling. This is every run this
-              round has paid for, newest last.
+              A run that is refused cannot be resumed, so the next press starts a new run
+              with its own per-run ceiling. The round limit is the one that counts: once
+              these runs add up to {money(spend.ceilingCents)}, nothing more is sent until
+              somebody deliberately raises it. This is every run this round has paid for,
+              newest last.
             </p>
             <ul className="mt-2 space-y-1">
               {spend.history.map((h) => (
