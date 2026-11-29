@@ -153,6 +153,18 @@ const MIN_CALL_MS = 20_000;
 const SUMMARY_MIN_MS = 60_000;
 
 /**
+ * How many slices may try the two summary passes before the run gives up.
+ *
+ * They can be handed to the next slice like any other call, but unlike a
+ * section they are not divisible: a pass that cannot finish in a slice cannot
+ * finish in the next one either, and every attempt is billed for whatever it
+ * generated before being abandoned. Two tries covers a bad minute on the
+ * network. Twenty would quietly spend the round's whole allowance proving the
+ * same thing over and over.
+ */
+const MAX_SUMMARY_ATTEMPTS = 2;
+
+/**
  * How often a working slice says "still here".
  *
  * The route refuses a second slice while one is in flight and decides that
@@ -352,9 +364,15 @@ export async function runPolicyAnalysis(opts: {
     }));
 
   const bankedOutput = (run.output ?? null) as
-    | { sections?: SectionAnalysis[]; corrections?: Correction[] }
+    | {
+      sections?: SectionAnalysis[];
+      corrections?: Correction[];
+      /** How many slices have already tried the two summary passes. */
+      summaryAttempts?: number;
+    }
     | null;
   const banked: SectionAnalysis[] = bankedOutput?.sections ?? [];
+  const summaryAttempts: number = bankedOutput?.summaryAttempts ?? 0;
   const bankedCorrections: Correction[] = bankedOutput?.corrections ?? [];
   const alreadyDone = new Set(banked.map((s) => s.section_id));
 
@@ -448,6 +466,68 @@ export async function runPolicyAnalysis(opts: {
       outputTokens: usage.outputTokens,
       costCents: Math.round(spend()),
       done: true,
+      remaining: 0,
+    };
+  };
+
+  /**
+   * A summary pass that did not come back.
+   *
+   * Every section is banked by the time these run, so the expensive work is
+   * safe either way; what must not happen is the whole run being marked
+   * failed over one slow call, or the same call being tried twenty times
+   * because the page was told to carry on. So a transient failure hands back
+   * as still-running work, and the attempt is counted in the run's own
+   * output. After MAX_SUMMARY_ATTEMPTS it stops and says plainly that this
+   * pass does not fit, which is a thing to fix in the code rather than to
+   * keep paying to rediscover.
+   */
+  const handBackSummary = async (
+    err: unknown,
+    done: SectionAnalysis[],
+    corrections: Correction[],
+    which: string,
+  ): Promise<AnalysisOutcome> => {
+    if (!leaveForNextSlice(err)) throw err;
+    const attempt = summaryAttempts + 1;
+    await prisma.policyAnalysisRun.update({
+      where: { id: run.id },
+      data: {
+        output: {
+          sections: done, corrections, summaryAttempts: attempt, partial: true,
+        } as never,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        costCents: Math.round(spend()),
+      },
+    });
+    if (attempt >= MAX_SUMMARY_ATTEMPTS) {
+      return await fail(
+        'FAILED_API',
+        `The ${which} did not finish in time, ${attempt} passes running. Every section `
+        + 'is analysed and saved, so none of that has to be paid for again — but the '
+        + 'pass that reads them all together does not fit in the time this deployment '
+        + 'allows one request. Pressing again will only spend more money on the same '
+        + 'answer. This needs changing in the code, not retrying.',
+        [],
+        [],
+      );
+    }
+    return {
+      runId: run.id,
+      status: 'RUNNING',
+      message:
+        `The ${which} did not come back in time. Every section is analysed and saved, `
+        + 'so pressing Run again repeats only that one pass.',
+      sectionsAnalysed: done.length,
+      sectionsSkipped: allInputs.length - inputs.length,
+      proposedChanges: 0,
+      corrections,
+      violations: [],
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      costCents: Math.round(spend()),
+      done: false,
       remaining: 0,
     };
   };
@@ -655,7 +735,9 @@ export async function runPolicyAnalysis(opts: {
     await prisma.policyAnalysisRun.update({
       where: { id: run.id },
       data: {
-        output: { sections, corrections: allCorrections, partial: true } as never,
+        output: {
+          sections, corrections: allCorrections, summaryAttempts, partial: true,
+        } as never,
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
         costCents: Math.round(spend()),
@@ -739,10 +821,18 @@ export async function runPolicyAnalysis(opts: {
     }
 
     // ── Pass 2: cross-section consistency ──────────────────────────────
-    const crossResponse = await client.beta.messages.parse({
+    let crossResponse;
+    try {
+      crossResponse = await client.beta.messages.parse({
       model: MODEL,
       max_tokens: MAX_TOKENS,
-      output_config: { effort: 'high', format: zodOutputFormat(crossSectionSchema) },
+      // MEDIUM, where every section call is high. The judgement in this
+      // module is in reading clinicians' prose, and that has already been
+      // done and validated by the time these two passes run; they arrange
+      // findings that are now facts. High effort here bought thinking time
+      // that the slice did not have, and a pass abandoned at four minutes
+      // produces nothing while being billed for everything it generated.
+      output_config: { effort: 'medium', format: zodOutputFormat(crossSectionSchema) },
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
       system: CROSS_SECTION_PROMPT,
@@ -761,7 +851,10 @@ export async function runPolicyAnalysis(opts: {
           })),
         }),
       }],
-    }, summaryCallOptions());
+      }, summaryCallOptions());
+    } catch (err) {
+      return await handBackSummary(err, sections, allCorrections, 'cross-section check');
+    }
     chargeAndCheck(crossResponse.usage);
     if (crossResponse.stop_reason === 'refusal') {
       throw new Refused(
@@ -803,10 +896,13 @@ export async function runPolicyAnalysis(opts: {
       },
     });
 
-    const synthesisResponse = await client.beta.messages.parse({
+    let synthesisResponse;
+    try {
+      synthesisResponse = await client.beta.messages.parse({
       model: MODEL,
       max_tokens: MAX_TOKENS,
-      output_config: { effort: 'high', format: zodOutputFormat(synthesisSchema) },
+      // Medium, for the reason given on the cross-section call above.
+      output_config: { effort: 'medium', format: zodOutputFormat(synthesisSchema) },
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
       system: SYNTHESIS_PROMPT,
@@ -836,7 +932,10 @@ export async function runPolicyAnalysis(opts: {
           ),
         ].join('\n'),
       }],
-    }, summaryCallOptions());
+      }, summaryCallOptions());
+    } catch (err) {
+      return await handBackSummary(err, sections, allCorrections, 'synthesis');
+    }
     chargeAndCheck(synthesisResponse.usage);
     if (synthesisResponse.stop_reason === 'refusal') {
       throw new Refused(

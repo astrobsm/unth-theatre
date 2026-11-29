@@ -1099,6 +1099,38 @@ describe('the run survives being cut off, without paying twice', () => {
     expect(run).toMatch(/SUMMARY_MIN_MS\)[\s\S]{0,700}done: false/);
   });
 
+  it('does not fail the whole run because a summary pass was slow', () => {
+    // Every section is banked by then. Marking the run failed over one slow
+    // call reported "Could not reach the Anthropic API" across eighty
+    // sections that were sitting there, finished and paid for.
+    expect(run).toContain('const handBackSummary');
+    expect((run.match(/handBackSummary\(err/g) ?? []).length).toBe(2);
+    expect(run).toContain("'cross-section check'");
+    expect(run).toContain("'synthesis'");
+  });
+
+  it('stops retrying a summary pass that does not fit, instead of paying again', () => {
+    // Unlike a section, these two cannot be divided: a pass that will not fit
+    // in one slice will not fit in the next either, and every abandoned
+    // attempt is billed for whatever it generated. Twenty tries would spend
+    // the round's whole allowance proving the same thing.
+    const tries = Number(run.match(/const MAX_SUMMARY_ATTEMPTS = (\d+);/)![1]);
+    expect(tries).toBeGreaterThanOrEqual(2);
+    expect(tries).toBeLessThanOrEqual(3);
+    expect(run).toContain('attempt >= MAX_SUMMARY_ATTEMPTS');
+    // The count has to survive the slice that made it, or it never reaches 2.
+    expect(run).toContain('summaryAttempts: attempt');
+    expect(run).toContain('bankedOutput?.summaryAttempts');
+  });
+
+  it('spends its thinking where the judgement is, not on arranging facts', () => {
+    // Section calls read clinicians' prose and must stay at high effort. By
+    // the time the two summary passes run, those readings are validated
+    // facts. High effort there bought thinking the slice had no time for.
+    expect((run.match(/effort: 'high'/g) ?? []).length).toBe(1);
+    expect((run.match(/effort: 'medium'/g) ?? []).length).toBe(2);
+  });
+
   it('bounds the ROUND at fifteen dollars, not just each run of it', () => {
     // The per-run ceiling cannot see the round. A refused run is not
     // resumable, so each press after a refusal opens a new run with a fresh
