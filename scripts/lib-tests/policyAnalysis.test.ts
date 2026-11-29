@@ -878,7 +878,7 @@ describe('the run survives being cut off, without paying twice', () => {
   it('starts the clock when the FUNCTION starts, not when the reading ends', () => {
     // Three queries over eighty sections and every response to them is not
     // free, and the platform was counting it while the slice was not.
-    const deadlineAt = run.indexOf('const deadline = Date.now() + SOFT_DEADLINE_MS;');
+    const deadlineAt = run.indexOf('const startedAtMs = Date.now();');
     const loadAt = run.indexOf('await loadSectionInputs(');
     expect(deadlineAt).toBeGreaterThan(0);
     expect(loadAt).toBeGreaterThan(0);
@@ -1093,7 +1093,7 @@ describe('the run survives being cut off, without paying twice', () => {
     const summaryMin = Number(run.match(/const SUMMARY_MIN_MS = ([\d_]+);/)![1].replace(/_/g, ''));
     const minCall = Number(run.match(/const MIN_CALL_MS = ([\d_]+);/)![1].replace(/_/g, ''));
     expect(summaryMin).toBeGreaterThan(minCall);
-    expect(run).toContain('deadline - Date.now() < SUMMARY_MIN_MS');
+    expect(run).toContain('summaryDeadline - Date.now() < SUMMARY_MIN_MS');
     // Handed back as still-running work, or the page stops instead of
     // finishing the job.
     expect(run).toMatch(/SUMMARY_MIN_MS\)[\s\S]{0,700}done: false/);
@@ -1129,6 +1129,48 @@ describe('the run survives being cut off, without paying twice', () => {
     // facts. High effort there bought thinking the slice had no time for.
     expect((run.match(/effort: 'high'/g) ?? []).length).toBe(1);
     expect((run.match(/effort: 'medium'/g) ?? []).length).toBe(2);
+  });
+
+  it('sends the synthesis only what it reads', () => {
+    // It was given the whole of every section analysis: the full current and
+    // proposed policy text of every amendment, and a 36-character UUID for
+    // every response behind every theme, concern and proposal. Over eighty
+    // sections that is most of the input, and the synthesis writes prose --
+    // it never quotes an amendment. The pass ran past its deadline twice on
+    // 29 Nov 2026 and the round paid for both.
+    expect(run).toContain('const forSynthesis');
+    expect(run).toContain('JSON.stringify(sections.map(forSynthesis))');
+    // Pretty-printing an input nobody reads is thousands of tokens of spaces.
+    expect(run).not.toContain('JSON.stringify(sections, null, 1)');
+    // The rationale stays: it is why a section is contested, and without it
+    // the summary loses its substance rather than its weight.
+    expect(run).toMatch(/forSynthesis[\s\S]{0,1400}rationale: c\.rationale/);
+    // The wording of amendments belongs to the decision screen, which reads
+    // it from the database.
+    expect(run).not.toMatch(/forSynthesis[\s\S]{0,1400}proposed_text/);
+  });
+
+  it('gives the summary passes the rest of the FUNCTION, not of the slice', () => {
+    // The soft deadline is sized to let per-section calls land. By the time
+    // these two run there are none, and nothing follows them but small
+    // writes, so stopping them at the soft deadline threw away a minute the
+    // function still had.
+    const summaryMs = Number(run.match(/const SUMMARY_DEADLINE_MS = ([\d_]+);/)![1].replace(/_/g, ''));
+    const softMs = Number(run.match(/const SOFT_DEADLINE_MS = ([\d_]+);/)![1].replace(/_/g, ''));
+    const hardMs = Number(route.match(/maxDuration = (\d+)/)![1]) * 1000;
+    expect(summaryMs).toBeGreaterThan(softMs);
+    // Still inside the function, with room to write the result down.
+    expect(summaryMs).toBeLessThan(hardMs - 20_000);
+    expect(run).toContain('summaryDeadline - Date.now()');
+  });
+
+  it('gives back the two tries when the approach itself changes', () => {
+    // "It failed twice" is only a reason to stop while the thing being tried
+    // is the same thing. Otherwise a fix ships and the run refuses it on the
+    // strength of what the OLD approach did.
+    expect(run).toContain('const SUMMARY_PLAN');
+    expect(run).toContain('bankedOutput?.summaryPlan === SUMMARY_PLAN');
+    expect(run).toContain('summaryPlan: SUMMARY_PLAN');
   });
 
   it('bounds the ROUND at fifteen dollars, not just each run of it', () => {

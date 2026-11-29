@@ -153,6 +153,16 @@ const MIN_CALL_MS = 20_000;
 const SUMMARY_MIN_MS = 60_000;
 
 /**
+ * How long into the function the summary passes may still be running.
+ *
+ * The platform kills the function at 300 seconds (`maxDuration` on the
+ * route). Nothing follows these two but a few small writes, so they may have
+ * everything up to this -- rather than stopping at the soft deadline, which
+ * is sized to let per-section calls land.
+ */
+const SUMMARY_DEADLINE_MS = 265_000;
+
+/**
  * How many slices may try the two summary passes before the run gives up.
  *
  * They can be handed to the next slice like any other call, but unlike a
@@ -163,6 +173,20 @@ const SUMMARY_MIN_MS = 60_000;
  * same thing over and over.
  */
 const MAX_SUMMARY_ATTEMPTS = 2;
+
+/**
+ * Which approach to the summary passes the attempt count refers to.
+ *
+ * "It failed twice" is only a reason to stop while the thing being tried is
+ * the same thing. Bump this whenever the summary passes are changed in a way
+ * meant to make them fit -- a smaller input, a different split, another
+ * model -- and a run that had given up gets its two tries back on the new
+ * approach instead of refusing with the old verdict.
+ *
+ * 1: the whole section analyses, pretty-printed, at high effort.
+ * 2: medium effort, and only the fields the synthesis actually reads.
+ */
+const SUMMARY_PLAN = 2;
 
 /**
  * How often a working slice says "still here".
@@ -191,6 +215,54 @@ export const roundMaxCents = (): number => {
 const centsFor = (inputTokens: number, outputTokens: number): number =>
   (inputTokens / 1_000_000) * CENTS_PER_M_INPUT
   + (outputTokens / 1_000_000) * CENTS_PER_M_OUTPUT;
+
+/**
+ * What the synthesis actually needs to read from a section's analysis.
+ *
+ * It was given the whole thing -- every proposed change with its full current
+ * and proposed policy text, and every response id, which is a 36-character
+ * UUID repeated in each theme, concern and proposal. Over eighty sections
+ * that is the bulk of the input, and NONE of it is used: the synthesis writes
+ * prose about where the committee agrees, what it disputes and what must be
+ * settled in the room. The wording of individual amendments is the decision
+ * screen's business, and it reads them from the database.
+ *
+ * So the model was being asked to read a few hundred thousand tokens it had
+ * no use for, before it could begin. The pass ran past the deadline twice on
+ * 29 November 2026 and the round paid for both.
+ *
+ * The rationale of each proposed change is KEPT. That is the part that says
+ * why a section is contested, and dropping it would cost the summary its
+ * substance rather than its weight.
+ */
+const forSynthesis = (s: SectionAnalysis) => ({
+  section_id: s.section_id,
+  verdict: s.verdict,
+  stance_counts: s.stance_counts,
+  themes: s.themes.map((t) => ({
+    summary: t.summary,
+    units: t.units,
+    voices: t.response_ids.length,
+  })),
+  critical_concerns: s.critical_concerns.map((c) => ({
+    type: c.type,
+    summary: c.summary,
+    voices: c.response_ids.length,
+  })),
+  unit_conflicts: s.unit_conflicts.map((c) => ({ between: c.between, issue: c.issue })),
+  decision_items: s.decision_items.map((d) => ({
+    decision_item_id: d.decision_item_id,
+    current_value: d.current_value,
+    recommended_value: d.recommended_value,
+    status: d.status,
+    proposals: d.proposals.map((p) => ({ value: p.value, support: p.support })),
+  })),
+  proposed_changes: s.proposed_changes.map((c) => ({
+    type: c.type,
+    support_strength: c.support_strength,
+    rationale: c.rationale,
+  })),
+});
 
 export interface AnalysisOutcome {
   runId: string;
@@ -293,7 +365,15 @@ export async function runPolicyAnalysis(opts: {
   // made the read invisible to the deadline while the platform was counting it
   // all along -- which is half the reason a slice died at three hundred
   // seconds with nothing saved.
-  const deadline = Date.now() + SOFT_DEADLINE_MS;
+  const startedAtMs = Date.now();
+  const deadline = startedAtMs + SOFT_DEADLINE_MS;
+  /**
+   * The summary passes get the rest of the function, not the rest of the
+   * slice. Nothing follows them but small database writes, and the soft
+   * deadline exists to leave room for the per-section calls still in flight --
+   * of which, by then, there are none.
+   */
+  const summaryDeadline = startedAtMs + SUMMARY_DEADLINE_MS;
 
   if (!process.env.ANTHROPIC_API_KEY) {
     throw new Error(
@@ -369,10 +449,16 @@ export async function runPolicyAnalysis(opts: {
       corrections?: Correction[];
       /** How many slices have already tried the two summary passes. */
       summaryAttempts?: number;
+      /** Which approach those attempts were made against. */
+      summaryPlan?: number;
     }
     | null;
   const banked: SectionAnalysis[] = bankedOutput?.sections ?? [];
-  const summaryAttempts: number = bankedOutput?.summaryAttempts ?? 0;
+  // Attempts made against THIS approach. A count left over from a different
+  // one says nothing about whether this will fit.
+  const summaryAttempts: number = bankedOutput?.summaryPlan === SUMMARY_PLAN
+    ? (bankedOutput?.summaryAttempts ?? 0)
+    : 0;
   const bankedCorrections: Correction[] = bankedOutput?.corrections ?? [];
   const alreadyDone = new Set(banked.map((s) => s.section_id));
 
@@ -412,7 +498,7 @@ export async function runPolicyAnalysis(opts: {
    * both: the SDK stops guessing, and the call cannot outlive its slice.
    */
   const summaryCallOptions = () => ({
-    timeout: Math.max(MIN_CALL_MS, deadline - Date.now()),
+    timeout: Math.max(MIN_CALL_MS, summaryDeadline - Date.now()),
     maxRetries: 0,
   });
 
@@ -494,7 +580,11 @@ export async function runPolicyAnalysis(opts: {
       where: { id: run.id },
       data: {
         output: {
-          sections: done, corrections, summaryAttempts: attempt, partial: true,
+          sections: done,
+          corrections,
+          summaryAttempts: attempt,
+          summaryPlan: SUMMARY_PLAN,
+          partial: true,
         } as never,
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
@@ -736,7 +826,11 @@ export async function runPolicyAnalysis(opts: {
       where: { id: run.id },
       data: {
         output: {
-          sections, corrections: allCorrections, summaryAttempts, partial: true,
+          sections,
+          corrections: allCorrections,
+          summaryAttempts,
+          summaryPlan: SUMMARY_PLAN,
+          partial: true,
         } as never,
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
@@ -799,7 +893,7 @@ export async function runPolicyAnalysis(opts: {
       };
     }
 
-    if (deadline - Date.now() < SUMMARY_MIN_MS) {
+    if (summaryDeadline - Date.now() < SUMMARY_MIN_MS) {
       return {
         runId: run.id,
         status: 'RUNNING',
@@ -912,10 +1006,12 @@ export async function runPolicyAnalysis(opts: {
           `PARTICIPATION: ${submitted} of ${participation} invited members submitted.`,
           '',
           'VALIDATED PER-SECTION FINDINGS:',
-          JSON.stringify(sections, null, 1),
+          // Not pretty-printed: the indentation was thousands of tokens of
+          // spaces, paid for and read by nobody.
+          JSON.stringify(sections.map(forSynthesis)),
           '',
           'CROSS-SECTION INCONSISTENCIES:',
-          JSON.stringify(cross.inconsistencies, null, 1),
+          JSON.stringify(cross.inconsistencies),
           '',
           'WHAT EACH UNIT SAID ABOUT ITS OWN BARRIERS:',
           JSON.stringify(
