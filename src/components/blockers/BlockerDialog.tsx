@@ -38,6 +38,34 @@ interface Props {
  * happens on a multi-step form, and is worth telling the user rather than
  * closing the dialog as though something had been done.
  */
+/**
+ * Is this field on screen at all?
+ *
+ * Asked BEFORE the button is drawn, not after it is pressed. "Go to payer
+ * category" sat on a dialog raised by a screen that has no payer category on
+ * it, and pressing it did nothing — which is worse than no button, because it
+ * tells the person they have missed something and then refuses to show them
+ * where. Where the answer is no, the button is not offered and the sentence
+ * saying where to look is shown straight away.
+ *
+ * Same rule as the focus below: hidden is not found. A hidden input carrying a
+ * value, or a control inside a collapsed section, cannot be filled in by
+ * somebody looking at this dialog.
+ */
+function fieldOnScreen(name: string): boolean {
+  if (typeof document === 'undefined') return false;
+  return visibleField(name) !== null;
+}
+
+function visibleField(name: string): HTMLElement | null {
+  const candidates = Array.from(document.querySelectorAll<HTMLElement>(
+    `[name="${CSS.escape(name)}"], #${CSS.escape(name)}`,
+  ));
+  return candidates.find((c) => (
+    (c as HTMLInputElement).type !== 'hidden' && c.offsetParent !== null
+  )) ?? null;
+}
+
 function focusField(name: string): boolean {
   if (typeof document === 'undefined') return false;
   const candidates = Array.from(document.querySelectorAll<HTMLElement>(
@@ -66,16 +94,52 @@ export default function BlockerDialog({ blocker, onRetry, retrying, onClose }: P
   // or steps it may not be on screen. Saying so is better than a button that
   // silently does nothing.
   const [unreachable, setUnreachable] = useState<string | null>(null);
+  /**
+   * Which of the named fields are actually on this screen.
+   *
+   * Null until the check has run, which is one frame. Until then nothing is
+   * declared unreachable: a dialog that flashed "not on this part of the
+   * form" and then grew a working button would be worse than waiting a frame.
+   */
+  const [onScreen, setOnScreen] = useState<Set<string> | null>(null);
 
   useEffect(() => {
     if (!blocker) return;
     setUnreachable(null);
+    setOnScreen(null);
+    const names = [
+      ...blocker.fields.map((f) => f.name),
+      ...blocker.fixes.map((f) => f.field),
+    ].filter((n): n is string => !!n);
+    // After paint, so a field rendered by the same state change that raised
+    // this dialog is counted as present.
+    const id = window.requestAnimationFrame(() => {
+      setOnScreen(new Set(names.filter((n) => fieldOnScreen(n))));
+    });
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.cancelAnimationFrame(id);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [blocker, onClose]);
 
   if (!blocker) return null;
+
+  /** Before the check has run, assume yes. See `onScreen`. */
+  const reachable = (name: string | undefined): boolean =>
+    !name || onScreen === null || onScreen.has(name);
+
+  /**
+   * The named fields this screen cannot take anybody to.
+   *
+   * Said in the dialog whether or not a button is pressed, because the person
+   * reading it needs to know they must go somewhere else — and on the planned
+   * cases screen the somewhere else is the plan itself, which is why the plan
+   * now carries the payer category rather than discovering it here.
+   */
+  const strandedName = blocker.fields.map((f) => f.name).find((n) => n && !reachable(n));
+  const stranded = unreachable ?? strandedName ?? null;
 
   const run = (fix: Fix) => {
     switch (fix.kind) {
@@ -139,7 +203,10 @@ export default function BlockerDialog({ blocker, onRetry, retrying, onClose }: P
                   <span className="font-semibold text-gray-900">{f.label}</span>
                   <span className="text-gray-600"> — {f.message}</span>
                 </span>
-                {f.name && (
+                {/* Offered only where it can work. A "Go to it" on a field
+                    that is on another screen is the complaint this dialog was
+                    built to answer, reproduced inside the answer. */}
+                {f.name && reachable(f.name) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -163,7 +230,7 @@ export default function BlockerDialog({ blocker, onRetry, retrying, onClose }: P
 
         {/* What can be done about it. */}
         <div className="space-y-2 px-5 py-4">
-          {blocker.fixes.map((fix, i) => {
+          {blocker.fixes.filter((fix) => fix.kind !== 'field' || reachable(fix.field)).map((fix, i) => {
             const primary = i === 0;
             return (
               <button
@@ -195,11 +262,12 @@ export default function BlockerDialog({ blocker, onRetry, retrying, onClose }: P
           })}
         </div>
 
-        {unreachable && (
+        {stranded && (
           <p className="mx-5 mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-            That field is not on this part of the form — it is in a section that
-            is collapsed or on an earlier step. Close this and look for
-            “{humaniseField(unreachable)}”.
+            “{humaniseField(stranded)}” is not on this screen — it belongs to
+            the form that created this record, or to a section that is
+            collapsed or on an earlier step. Close this, open that record for
+            editing, and look for it there.
           </p>
         )}
 

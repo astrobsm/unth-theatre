@@ -76,6 +76,20 @@ const draftSchema = z.object({
   needMontrellMattress: z.boolean().default(false),
   otherSpecialNeeds: emptyToNull(z.string()),
 
+  // WHO PAYS. Optional HERE and required at publish, which is the whole shape
+  // of this module: a plan is held with as much as is known, and the booking
+  // route's requirements are met before it becomes a case. See
+  // missingForPublish(). It was absent altogether until now, which is why
+  // every publish was refused by POST /api/surgeries for a field the planner
+  // had never been shown.
+  payerCategory: emptyToNull(z.enum(['NHIA', 'NHIS', 'CEmONC', 'PRIVATE'])),
+  payerSchemeId: emptyToNull(z.string().trim().max(60)),
+  payerIsNyscCorps: z.boolean().default(false),
+
+  // INPATIENT | DAY_CASE, or null for unanswered. No default: that is the
+  // point. isDayCase below is derived from this at publish, and is kept only
+  // so the plans written before the question existed still read.
+  admissionType: emptyToNull(z.enum(['INPATIENT', 'DAY_CASE'])),
   isDayCase: z.boolean().default(false),
   postOpDestination: emptyToNull(z.string()),
 
@@ -174,7 +188,15 @@ export async function POST(request: NextRequest) {
         needStereo: d.needStereo,
         needMontrellMattress: d.needMontrellMattress,
         otherSpecialNeeds: d.otherSpecialNeeds,
-        isDayCase: d.isDayCase,
+        payerCategory: d.payerCategory,
+        // A scheme number means nothing on a self-paying case, and keeping one
+        // there would show an enrolee number beside "Private".
+        payerSchemeId: d.payerCategory && d.payerCategory !== 'PRIVATE' ? d.payerSchemeId : null,
+        payerIsNyscCorps: d.payerCategory === 'NHIA' ? d.payerIsNyscCorps : false,
+        admissionType: d.admissionType,
+        // Kept in step with the answer rather than written independently, so
+        // the two cannot disagree about the same plan.
+        isDayCase: d.admissionType ? d.admissionType === 'DAY_CASE' : d.isDayCase,
         postOpDestination: d.postOpDestination,
         location: d.location,
         status: 'DRAFT',

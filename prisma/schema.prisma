@@ -15809,6 +15809,29 @@ model SurgeryScheduleDraft {
   needMontrellMattress Boolean @default(false)
   otherSpecialNeeds    String?
 
+  /// WHO PAYS. Null until somebody answers, and publishing insists on it.
+  ///
+  /// POST /api/surgeries requires this with no default -- it decides which
+  /// counter the drug and consumable lists are sent to -- and the plan did not
+  /// carry it, so every publish was refused by the server naming a field that
+  /// appeared on no screen the planner was looking at. Held here so the
+  /// question is asked where the plan is made, and so the pharmacy reading the
+  /// planned list a fortnight out knows which counter the case belongs to.
+  payerCategory    String?
+  /// The enrolee or programme number, where the card is to hand. Optional at
+  /// booking too: the card is often at home and that must not stop a case.
+  payerSchemeId    String?
+  payerIsNyscCorps Boolean @default(false)
+
+  /// INPATIENT | DAY_CASE. Null means nobody has answered.
+  ///
+  /// The boolean below is what a published case is stored with; this is the
+  /// answer it is derived from. They are kept apart because an untouched
+  /// tick-box cannot be told from a considered "no" -- the whole argument of
+  /// lib/booking/admissionType.ts, which the booking form follows and this
+  /// form did not.
+  admissionType String?
+
   /// Where the patient goes afterwards. A day case nobody knew was a day
   /// case occupies a bed that had been given away.
   isDayCase         Boolean @default(false)

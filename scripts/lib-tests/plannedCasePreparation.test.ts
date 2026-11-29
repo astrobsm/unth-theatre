@@ -28,6 +28,12 @@ const plan = (over: Partial<ScheduleDraft> = {}): ScheduleDraft => ({
   procedureName: 'Right hemicolectomy',
   indication: 'Caecal mass',
   status: 'DRAFT',
+  // Who pays, and whether the patient is admitted beforehand. The booking
+  // route requires both with no default, and until the plan carried them
+  // every publish from this screen was refused by the server naming a field
+  // that was on no screen the planner could see. See surgeryDrafts.test.ts.
+  payerCategory: 'PRIVATE',
+  admissionType: 'INPATIENT',
   ...over,
 });
 
@@ -38,6 +44,10 @@ describe('what the plan carries into the booking', () => {
         needBloodTransfusion: true,
         needDiathermy: true,
         otherSpecialNeeds: 'Vascular clamps',
+        // The answer, and the boolean derived from it. The routes keep the
+        // two in step; where they ever disagree the ANSWER wins, because an
+        // untouched boolean is not an answer. See admissionTypeOfPlan().
+        admissionType: 'DAY_CASE',
         isDayCase: true,
         postOpDestination: 'DAY_CASE_DISCHARGE',
         location: 'Main Theatre',

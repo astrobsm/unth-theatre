@@ -25,8 +25,18 @@ import ProcedurePicker from '@/components/ProcedurePicker';
 import { SUBSPECIALTIES } from '@/lib/procedures/catalogue';
 import { isReadOnlyRole } from '@/lib/surgeryDrafts/access';
 
+import { ADMISSION_TYPE_OPTIONS } from '@/lib/booking/admissionType';
+import {
+  BOOKABLE_PAYER_CATEGORIES,
+  PAYER_BADGE,
+  PAYER_DESCRIPTION,
+  PAYER_LABEL,
+  isInsuredPayer,
+  type PayerCategory,
+} from '@/lib/payer/categories';
 import {
   type ScheduleDraft,
+  admissionTypeOfPlan,
   missingForPublish,
   overdueState,
   slippageNote,
@@ -81,6 +91,17 @@ interface PatientOption {
   folderNumber: string | null;
   ptNumber: string | null;
   ward?: string | null;
+  /**
+   * What the folder already says about who pays.
+   *
+   * Registration asks this, so asking it again on every plan is asking a
+   * question the hospital has already answered. Offered as the starting
+   * value and freely changed: a patient's cover can lapse, and the person
+   * planning the case may know something the folder does not.
+   */
+  payerCategory?: string | null;
+  payerSchemeId?: string | null;
+  payerIsNyscCorps?: boolean | null;
 }
 
 interface SurgeonOption {
@@ -124,7 +145,19 @@ const emptyForm = {
   needStereo: false,
   needMontrellMattress: false,
   otherSpecialNeeds: '',
-  isDayCase: false,
+
+  // WHO PAYS, and whether the patient is admitted beforehand. Both are
+  // required by the booking route with no default, and neither was asked
+  // here — so a plan reached Publish, was refused by the server, and the
+  // refusal named a box that was on no screen the planner could see.
+  //
+  // '' is the absence of an answer in both, never a default. The plan is
+  // still held; it cannot be published until they are answered.
+  payerCategory: '',
+  payerSchemeId: '',
+  payerIsNyscCorps: false,
+  admissionType: '',
+
   postOpDestination: '',
 };
 
@@ -156,6 +189,11 @@ export default function SurgeryDraftsPage() {
   const [fill, setFill] = useState({
     patientId: '', patientName: '', patientFolderNumber: '',
     surgeonId: '', surgeonName: '', indication: '', procedureName: '',
+    // The two the booking route requires and the plan did not hold. Asked
+    // here, in the panel Publish already opens, rather than by a server
+    // refusal pointing at a field on another screen.
+    payerCategory: '', payerSchemeId: '', payerIsNyscCorps: false,
+    admissionType: '',
   });
   const [fillError, setFillError] = useState('');
   const [registerInModal, setRegisterInModal] = useState(false);
@@ -338,7 +376,12 @@ export default function SurgeryDraftsPage() {
       needStereo: !!d.needStereo,
       needMontrellMattress: !!d.needMontrellMattress,
       otherSpecialNeeds: d.otherSpecialNeeds ?? '',
-      isDayCase: !!d.isDayCase,
+      payerCategory: d.payerCategory ?? '',
+      payerSchemeId: d.payerSchemeId ?? '',
+      payerIsNyscCorps: !!d.payerIsNyscCorps,
+      // A plan that ticked "day case" before the question existed HAS
+      // answered, and is not asked again. An untouched box has not.
+      admissionType: admissionTypeOfPlan(d),
       postOpDestination: d.postOpDestination ?? '',
     });
     // A plan written against a bare name opens with the name showing, so the
@@ -439,6 +482,10 @@ export default function SurgeryDraftsPage() {
       surgeonName: d.surgeonName ?? '',
       indication: d.indication ?? '',
       procedureName: d.procedureName ?? '',
+      payerCategory: d.payerCategory ?? '',
+      payerSchemeId: d.payerSchemeId ?? '',
+      payerIsNyscCorps: !!d.payerIsNyscCorps,
+      admissionType: admissionTypeOfPlan(d),
     });
   };
 
@@ -927,6 +974,16 @@ export default function SurgeryDraftsPage() {
                     patientId: v,
                     patientName: pt ? pt.name : '',
                     patientFolderNumber: pt ? (pt.folderNumber || pt.ptNumber || '') : '',
+                    // From the folder, where the folder says. Only into an
+                    // empty box: overwriting what the planner chose would
+                    // silently contradict them.
+                    ...(pt && !form.payerCategory && pt.payerCategory && pt.payerCategory !== 'UNSPECIFIED'
+                      ? {
+                        payerCategory: pt.payerCategory,
+                        payerSchemeId: pt.payerSchemeId ?? '',
+                        payerIsNyscCorps: !!pt.payerIsNyscCorps,
+                      }
+                      : {}),
                   });
                 }}
                 placeholder={patients.length ? 'Search, then choose' : 'Patient list unavailable'}
@@ -938,6 +995,72 @@ export default function SurgeryDraftsPage() {
                 }))}
               />
             )}
+          </div>
+
+          {/*
+            WHO PAYS. The field whose absence refused every publish.
+
+            POST /api/surgeries requires it and has no default, because the
+            answer decides which counter the drug and consumable lists are
+            SENT to -- an unanswered one is a trolley nobody is picking. The
+            plan never carried it, so the server refused the booking and named
+            a box that was on no screen the planner could see.
+
+            Asked here, a fortnight out, where there is time to look: the
+            pharmacy reading the planned list then knows which counter the
+            case belongs to before anybody is standing at a desk with a
+            patient in front of them.
+          */}
+          <div className="mt-3 rounded-lg border border-gray-200 p-3">
+            <p className="text-sm font-semibold text-gray-900 mb-2">Who pays for this case</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Choice
+                label="Payer category *"
+                name="payerCategory"
+                value={form.payerCategory}
+                onChange={(v) => setForm({
+                  ...form,
+                  payerCategory: v,
+                  // A scheme number means nothing on a self-paying case, and
+                  // leaving one behind would show an enrolee number beside
+                  // "Private" on every screen that reads the plan.
+                  payerSchemeId: v === 'PRIVATE' || v === '' ? '' : form.payerSchemeId,
+                  payerIsNyscCorps: v === 'NHIA' ? form.payerIsNyscCorps : false,
+                })}
+                placeholder="Not answered yet"
+                options={BOOKABLE_PAYER_CATEGORIES.map((p) => ({
+                  value: p,
+                  label: PAYER_LABEL[p],
+                }))}
+              />
+              {isInsuredPayer(form.payerCategory as PayerCategory) && (
+                <Field
+                  label="Enrolee or programme number"
+                  value={form.payerSchemeId}
+                  onChange={(v) => setForm({ ...form, payerSchemeId: v })}
+                  placeholder="If the card is to hand"
+                />
+              )}
+            </div>
+            {form.payerCategory && (
+              <p className="mt-1 text-xs text-gray-600">
+                {PAYER_DESCRIPTION[form.payerCategory as PayerCategory]}
+              </p>
+            )}
+            {form.payerCategory === 'NHIA' && (
+              <div className="mt-2">
+                <Tick
+                  label="NYSC corps member"
+                  checked={form.payerIsNyscCorps}
+                  onChange={(v) => setForm({ ...form, payerIsNyscCorps: v })}
+                />
+              </div>
+            )}
+            <p className="mt-2 text-xs text-gray-500">
+              The plan is held without this. It cannot be published without it —
+              the booking route has always insisted on it, and this is where
+              there is time to find out.
+            </p>
           </div>
 
           {/* THE OPERATION, from the procedure catalogue the booking form uses. */}
@@ -1033,22 +1156,34 @@ export default function SurgeryDraftsPage() {
                 placeholder="Not decided"
                 options={POST_OP_DESTINATIONS}
               />
-              <div className="flex items-end pb-2">
-                <Tick
-                  label="Going home the same day (day case)"
-                  checked={form.isDayCase}
-                  onChange={(v) => setForm({
-                    ...form,
-                    isDayCase: v,
-                    // Offered, not forced: a day case can still be planned to
-                    // recovery-then-ward, and overwriting a chosen
-                    // destination would silently contradict the booker.
-                    postOpDestination: v && !form.postOpDestination
-                      ? 'DAY_CASE_DISCHARGE'
-                      : form.postOpDestination,
-                  })}
-                />
-              </div>
+              {/* INPATIENT OR DAY CASE — a question, not a tick-box.
+
+                  This was a checkbox, unchecked by default, and an unchecked
+                  box cannot be told from a considered "no": every plan that
+                  nobody read published as an inpatient on the same authority
+                  as the ones somebody decided. The booking form fixed that
+                  with a required two-option dropdown and no default; this is
+                  the same control, in the same words, so the two forms stop
+                  disagreeing about the same case.
+
+                  Publishing insists on an answer. Holding the plan does not. */}
+              <Choice
+                label="Admission *"
+                name="admissionType"
+                value={form.admissionType}
+                onChange={(v) => setForm({
+                  ...form,
+                  admissionType: v,
+                  // Offered, not forced: a day case can still be planned to
+                  // recovery-then-ward, and overwriting a chosen destination
+                  // would silently contradict the planner.
+                  postOpDestination: v === 'DAY_CASE' && !form.postOpDestination
+                    ? 'DAY_CASE_DISCHARGE'
+                    : form.postOpDestination,
+                })}
+                placeholder="Not answered yet"
+                options={ADMISSION_TYPE_OPTIONS}
+              />
             </div>
           </div>
           <div className="mt-3">
@@ -1180,6 +1315,15 @@ export default function SurgeryDraftsPage() {
                           patientId: e.target.value,
                           patientName: pt?.name ?? fill.patientName,
                           patientFolderNumber: pt?.folderNumber || pt?.ptNumber || '',
+                          // The folder already says who pays. Offered into an
+                          // empty box only, so a choice made here stands.
+                          ...(pt && !fill.payerCategory && pt.payerCategory && pt.payerCategory !== 'UNSPECIFIED'
+                            ? {
+                              payerCategory: pt.payerCategory,
+                              payerSchemeId: pt.payerSchemeId ?? '',
+                              payerIsNyscCorps: !!pt.payerIsNyscCorps,
+                            }
+                            : {}),
                         });
                       }}
                       className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
@@ -1299,6 +1443,89 @@ export default function SurgeryDraftsPage() {
                       placeholder="The clinical reason for operating"
                       className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
                     />
+                  </div>
+                )}
+
+                {/* WHO PAYS — asked HERE, which is the point of the change.
+
+                    It was not on the plan at all, so Publish went to the
+                    server, the server refused it by name, and the dialog
+                    offered to take the planner to a field that existed on no
+                    screen in front of them. */}
+                {want.has('payerCategory') && (
+                  <div>
+                    <label htmlFor="payerCategory" className="block text-xs font-medium text-gray-700 mb-1">
+                      Who pays <span className="text-red-600">*</span>
+                    </label>
+                    <select
+                      id="payerCategory"
+                      name="payerCategory"
+                      value={fill.payerCategory}
+                      onChange={(e) => setFill({
+                        ...fill,
+                        payerCategory: e.target.value,
+                        payerSchemeId: e.target.value === 'PRIVATE' || e.target.value === ''
+                          ? ''
+                          : fill.payerSchemeId,
+                        payerIsNyscCorps: e.target.value === 'NHIA' ? fill.payerIsNyscCorps : false,
+                      })}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    >
+                      <option value="">Choose one…</option>
+                      {BOOKABLE_PAYER_CATEGORIES.map((p) => (
+                        <option key={p} value={p}>{PAYER_LABEL[p]}</option>
+                      ))}
+                    </select>
+                    {fill.payerCategory && (
+                      <p className="mt-1 text-xs text-gray-600">
+                        {PAYER_DESCRIPTION[fill.payerCategory as PayerCategory]}
+                      </p>
+                    )}
+                    {isInsuredPayer(fill.payerCategory as PayerCategory) && (
+                      <input
+                        type="text"
+                        value={fill.payerSchemeId}
+                        onChange={(e) => setFill({ ...fill, payerSchemeId: e.target.value })}
+                        placeholder="Enrolee or programme number, if the card is to hand"
+                        className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                        aria-label="Enrolee or programme number"
+                      />
+                    )}
+                    {fill.payerCategory === 'NHIA' && (
+                      <label className="mt-2 flex items-center gap-2 text-sm text-gray-700">
+                        <input
+                          type="checkbox"
+                          checked={fill.payerIsNyscCorps}
+                          onChange={(e) => setFill({ ...fill, payerIsNyscCorps: e.target.checked })}
+                        />
+                        NYSC corps member
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                {want.has('admissionType') && (
+                  <div>
+                    <label htmlFor="admissionType" className="block text-xs font-medium text-gray-700 mb-1">
+                      Admission <span className="text-red-600">*</span>
+                    </label>
+                    <select
+                      id="admissionType"
+                      name="admissionType"
+                      value={fill.admissionType}
+                      onChange={(e) => setFill({ ...fill, admissionType: e.target.value })}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    >
+                      <option value="">Choose one…</option>
+                      {ADMISSION_TYPE_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-xs text-gray-600">
+                      A case nobody answered this for is booked as an inpatient,
+                      and a day case admitted the night before occupies a bed
+                      that had been given away.
+                    </p>
                   </div>
                 )}
               </div>
@@ -1531,7 +1758,7 @@ function Field({
  * list that reads as "there are none".
  */
 function Choice({
-  label, value, onChange, options, placeholder, search, onSearch,
+  label, value, onChange, options, placeholder, search, onSearch, name,
 }: {
   label: string;
   value: string;
@@ -1540,6 +1767,14 @@ function Choice({
   placeholder?: string;
   search?: string;
   onSearch?: (v: string) => void;
+  /**
+   * The name the SERVER knows this field by.
+   *
+   * Optional, and worth giving wherever the booking route can refuse the
+   * field: the refusal dialog finds a field by name, and a control with no
+   * name leaves it offering a "Go to it" button that does nothing at all.
+   */
+  name?: string;
 }) {
   // The chosen row may be outside the narrowed list — somebody chooses a
   // patient and then types a different name into the search. Keeping it as an
@@ -1549,7 +1784,7 @@ function Choice({
 
   return (
     <div>
-      <label className="block text-xs font-medium text-gray-700 mb-1">{label}</label>
+      <label htmlFor={name} className="block text-xs font-medium text-gray-700 mb-1">{label}</label>
       {onSearch && (
         <input
           type="text"
@@ -1561,6 +1796,8 @@ function Choice({
         />
       )}
       <select
+        name={name}
+        id={name}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
@@ -1678,6 +1915,16 @@ function DraftCard({
               ].filter(Boolean).join(' · ')}
             </p>
           )}
+          {/* WHO PAYS, on the card. The pharmacy and the pack provider read
+              this screen to prepare, and which counter a case belongs to is
+              the first thing they need from it — not something discovered on
+              the morning, after the plan became a booking. */}
+          <p className="text-xs text-gray-700 mt-1">
+            <span className="font-medium">Pays:</span>{' '}
+            {d.payerCategory
+              ? PAYER_BADGE[d.payerCategory as PayerCategory]
+              : <span className="text-amber-700">not answered — needed before this can be booked</span>}
+          </p>
           {d.notes && <p className="text-xs text-gray-500 mt-1 italic">{d.notes}</p>}
         </div>
 

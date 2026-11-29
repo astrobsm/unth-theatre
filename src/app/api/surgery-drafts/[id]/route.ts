@@ -62,6 +62,16 @@ const patchSchema = z.object({
   needStereo: z.boolean().optional(),
   needMontrellMattress: z.boolean().optional(),
   otherSpecialNeeds: emptyToNull(z.string()).optional(),
+
+  // WHO PAYS, and whether the patient is admitted beforehand. Both required by
+  // POST /api/surgeries with no default; both optional here, because a plan is
+  // held with as much as is known and the gate is at publish. See
+  // missingForPublish() in lib/surgeryDrafts/draft.ts.
+  payerCategory: emptyToNull(z.enum(['NHIA', 'NHIS', 'CEmONC', 'PRIVATE'])).optional(),
+  payerSchemeId: emptyToNull(z.string().trim().max(60)).optional(),
+  payerIsNyscCorps: z.boolean().optional(),
+  admissionType: emptyToNull(z.enum(['INPATIENT', 'DAY_CASE'])).optional(),
+
   isDayCase: z.boolean().optional(),
   postOpDestination: emptyToNull(z.string()).optional(),
   location: emptyToNull(z.string()).optional(),
@@ -160,9 +170,33 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
       // validator and then quietly dropped, which is the worst of both.
       'needBloodTransfusion', 'bloodUnits', 'needDiathermy', 'needStereo', 'needMontrellMattress',
       'otherSpecialNeeds', 'isDayCase', 'postOpDestination', 'location',
+      'payerCategory', 'payerSchemeId', 'payerIsNyscCorps', 'admissionType',
     ] as const).forEach((k) => {
       if (p[k] !== undefined) data[k] = p[k];
     });
+
+    // ── THE TWO PAIRS THAT MUST NOT DISAGREE ────────────────────────────
+    //
+    // A scheme number on a self-paying case, or an NYSC flag on a private
+    // one, is a contradiction the next reader has to resolve. The form stops
+    // offering them; this stops them being stored, including by a client that
+    // sends the fields in either order.
+    const payerNow = (p.payerCategory !== undefined ? p.payerCategory : existing.payerCategory) ?? null;
+    if (p.payerCategory !== undefined) {
+      if (payerNow === null || payerNow === 'PRIVATE') {
+        data.payerSchemeId = null;
+        data.payerIsNyscCorps = false;
+      } else if (payerNow !== 'NHIA') {
+        data.payerIsNyscCorps = false;
+      }
+    }
+
+    // The stored boolean follows the answer, always. Writing them separately
+    // is how a plan comes to say "day case" in one column and "inpatient" in
+    // the other, and the published case takes the wrong one.
+    if (p.admissionType !== undefined && p.admissionType !== null) {
+      data.isDayCase = p.admissionType === 'DAY_CASE';
+    }
 
     const target = toDate(p.targetDate);
     if (target !== undefined) data.targetDate = target;

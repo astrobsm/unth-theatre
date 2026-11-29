@@ -12,6 +12,8 @@
  * There are three, in use simultaneously, and a dialog that handles some of
  * them teaches people not to trust it.
  */
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -418,5 +420,52 @@ describe('requests the person did not make', () => {
 
   it('does not match a route that merely starts with the same letters', () => {
     expect(isAmbientEndpoint('/api/radio/ttsx')).toBe(false);
+  });
+});
+
+/**
+ * A BUTTON HERE ALWAYS DOES SOMETHING.
+ *
+ * That is the dialog's own stated rule, and it was broken in the one case
+ * that matters most: a refusal raised on a screen that does not contain the
+ * field the server named. "Go to payer category" was offered on the planned
+ * cases screen, which has no payer category on it, and pressing it did
+ * nothing at all — the dialog told somebody they had missed something and
+ * then refused to show them where.
+ *
+ * Read from the source rather than rendered, because the component is a
+ * client component with a router dependency and what is being protected is a
+ * decision in it, not a pixel.
+ */
+describe('the dialog does not offer a button it cannot honour', () => {
+  const src = readFileSync(
+    join(__dirname, '..', '..', 'src/components/blockers/BlockerDialog.tsx'),
+    'utf8',
+  );
+
+  it('checks whether the field is on screen before drawing the button', () => {
+    expect(src).toContain('function fieldOnScreen');
+    expect(src).toContain('reachable(f.name)');
+  });
+
+  it('drops a field fix the screen cannot honour', () => {
+    expect(src).toContain("fix.kind !== 'field' || reachable(fix.field)");
+  });
+
+  it('assumes reachable until the check has run', () => {
+    // A dialog that flashed "not on this screen" and then grew a working
+    // button would be worse than waiting the one frame.
+    expect(src).toContain('onScreen === null || onScreen.has(name)');
+    expect(src).toContain('requestAnimationFrame');
+  });
+
+  it('says where to look without waiting to be pressed', () => {
+    expect(src).toContain('is not on this screen');
+  });
+
+  it('counts a hidden or collapsed control as absent', () => {
+    // Scrolling to a hidden input moves nothing and rings nothing, while the
+    // dialog closes as though something had been done.
+    expect(src).toContain('offsetParent !== null');
   });
 });

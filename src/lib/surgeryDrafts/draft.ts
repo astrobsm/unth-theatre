@@ -20,6 +20,8 @@
 // ============================================================
 
 import { isClockTime } from '@/lib/theatreOps/clock';
+import { admissionTypeChosen, isDayCaseFrom } from '@/lib/booking/admissionType';
+import { BOOKABLE_PAYER_CATEGORIES, PAYER_REQUIRED_MESSAGE } from '@/lib/payer/categories';
 
 export const DRAFT_STATUSES = ['DRAFT', 'PUBLISHED', 'WITHDRAWN'] as const;
 export type DraftStatus = (typeof DRAFT_STATUSES)[number];
@@ -45,6 +47,34 @@ export interface ScheduleDraft {
   estimatedDuration?: number | null;
   targetDate?: string | Date | null;
   preferredTime?: string | null;
+
+  /**
+   * WHO PAYS. The field whose absence made every publish fail.
+   *
+   * POST /api/surgeries requires it and has no default, deliberately: the
+   * answer decides which counter the drug and consumable lists are sent to.
+   * The plan did not carry it, so publishing refused with a validation error
+   * naming a field that exists on no screen the planner was looking at — and
+   * the dialog's "Go to it" had nowhere to go.
+   *
+   * Null means nobody has answered. The plan is still held; it cannot be
+   * published until somebody does, which is the same bargain the booking form
+   * strikes.
+   */
+  payerCategory?: string | null;
+  payerSchemeId?: string | null;
+  payerIsNyscCorps?: boolean | null;
+
+  /**
+   * INPATIENT or DAY_CASE. Null means unanswered — never a default.
+   *
+   * The plan asked this as a tick-box, which is exactly the shape
+   * lib/booking/admissionType.ts was written to abolish: an untouched box
+   * cannot be told from a considered "no", so every plan published as an
+   * inpatient on equal authority. The boolean below is still what the case is
+   * stored with; this is the answer it was derived from.
+   */
+  admissionType?: string | null;
 
   /** What the unit says the case will need. Requests, not findings. */
   needBloodTransfusion?: boolean | null;
@@ -113,7 +143,48 @@ export function missingForPublish(draft: ScheduleDraft): Missing[] {
   if (!text(draft.procedureName)) {
     out.push({ field: 'procedureName', say: 'No procedure named.' });
   }
+  /**
+   * WHO PAYS, and WHETHER THEY SLEEP HERE.
+   *
+   * Both are required by POST /api/surgeries with no default, and neither was
+   * on the plan. The result was a publish that got all the way to the server
+   * and came back with a field error for a box that exists on no screen the
+   * planner could see — so the dialog offered "Go to payer category" and
+   * nothing happened when it was pressed.
+   *
+   * Named here, which is the only place that matters: Publish opens the
+   * completion panel on exactly what is missing, so the question is asked
+   * where it can be answered instead of refused where it cannot.
+   */
+  if (!(BOOKABLE_PAYER_CATEGORIES as string[]).includes(text(draft.payerCategory))) {
+    out.push({ field: 'payerCategory', say: PAYER_REQUIRED_MESSAGE });
+  }
+  if (!admissionTypeOfPlan(draft)) {
+    out.push({
+      field: 'admissionType',
+      // A plan ticked "day case" HAS answered, and is carried over below
+      // rather than asked again. Only an untouched box reaches this.
+      say: 'Say whether the patient is admitted beforehand or comes in on the morning. '
+        + 'An unanswered plan becomes an inpatient booking nobody decided on.',
+    });
+  }
   return out;
+}
+
+/**
+ * The admission answer a plan holds, as the dropdown should show it.
+ *
+ * A plan ticked "going home the same day" before this field existed answered
+ * the question, so that carries over. A plan with the box untouched did not,
+ * and `isDayCase: false` is restored as unanswered rather than as "inpatient"
+ * — the same asymmetry, and for the same reason, as
+ * admissionTypeFromDraft() in lib/booking/admissionType.ts.
+ */
+export function admissionTypeOfPlan(draft: ScheduleDraft): 'INPATIENT' | 'DAY_CASE' | '' {
+  if (admissionTypeChosen(draft.admissionType)) {
+    return draft.admissionType as 'INPATIENT' | 'DAY_CASE';
+  }
+  return draft.isDayCase === true ? 'DAY_CASE' : '';
 }
 
 export function canPublish(draft: ScheduleDraft): boolean {
@@ -233,7 +304,19 @@ export function publishPayload(draft: ScheduleDraft, choice: PublishChoice): Rec
     needStereo: Boolean(draft.needStereo),
     needMontrellMattress: Boolean(draft.needMontrellMattress),
     otherSpecialNeeds: text(draft.otherSpecialNeeds) || null,
-    isDayCase: Boolean(draft.isDayCase),
+
+    // WHO PAYS. Required by the booking route, with no default, and the one
+    // field whose absence made every publish fail. missingForPublish refuses
+    // the plan before it gets here, so by this point it has been answered.
+    payerCategory: text(draft.payerCategory),
+    payerSchemeId: text(draft.payerSchemeId) || null,
+    payerIsNyscCorps: Boolean(draft.payerIsNyscCorps),
+
+    // Derived, never set twice. The column the case is stored with is the
+    // boolean; the answer it came from is on the plan. Taking it from the
+    // answer rather than from the plan's own boolean is what stops an
+    // untouched tick-box being published as a decision.
+    isDayCase: isDayCaseFrom(admissionTypeOfPlan(draft)),
     postOpDestination: text(draft.postOpDestination) || null,
   };
 }
