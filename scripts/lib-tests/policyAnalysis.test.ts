@@ -1204,13 +1204,16 @@ describe('the run survives being cut off, without paying twice', () => {
     expect(plan).toBeGreaterThanOrEqual(3);
   });
 
-  it('bounds the ROUND at fifteen dollars, not just each run of it', () => {
+  it('bounds the ROUND, not just each run of it', () => {
     // The per-run ceiling cannot see the round. A refused run is not
     // resumable, so each press after a refusal opens a new run with a fresh
     // ceiling -- four runs in an evening was four ceilings and about $10.65,
     // every one of them individually within its limit.
     const roundCap = Number(run.match(/const DEFAULT_ROUND_MAX_CENTS = (\d+);/)![1]);
-    expect(roundCap).toBe(1500);
+    // Raised from 1500 to 1800 on 29 Nov 2026, by the Chairman, with the
+    // round at $13.97 and only the summary passes left: a limit that stops a
+    // call halfway spends the money without buying the answer.
+    expect(roundCap).toBe(1800);
     const perRun = Number(run.match(/const DEFAULT_MAX_CENTS = (\d+);/)![1]);
     // A round that cannot afford one run of itself would refuse everything.
     expect(roundCap).toBeGreaterThan(perRun);

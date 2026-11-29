@@ -79,11 +79,14 @@ const DEFAULT_MAX_CENTS = 500;
  * round had cost about $10.65 over four runs, each one individually inside
  * its limit, and the owner had no way to see the total.
  *
- * Set by the Chairman at fifteen dollars on 29 November 2026. Raise it with
+ * Set by the Chairman at fifteen dollars on 29 November 2026, and raised by
+ * him to eighteen the same day: the round had reached $13.97 with only the
+ * two summary passes left, and a limit that stops a call halfway spends the
+ * money without buying the answer. Raise it with
  * POLICY_ANALYSIS_ROUND_MAX_CENTS, deliberately, when a round genuinely needs
  * more -- the refusal says so and names both figures.
  */
-const DEFAULT_ROUND_MAX_CENTS = 1500;
+const DEFAULT_ROUND_MAX_CENTS = 1800;
 
 /** How many section calls run at once. */
 const CONCURRENCY = 4;
