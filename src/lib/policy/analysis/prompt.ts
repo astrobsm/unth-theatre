@@ -112,9 +112,11 @@ export const SYNTHESIS_PROMPT = `You are writing the executive summary of a comm
 
 You will receive the validated per-section findings and the participation figures. Every finding you are given has already been checked against the underlying responses.
 
-Write for a hospital executive who has ten minutes: what the committee agreed, what it did not, and what must be decided in the meeting. Lead with the areas of agreement, then the contested issues, then the critical concerns, then what each unit said it would need to make the policy work.
+Write for a hospital executive who has ten minutes: what the committee agreed, what it did not, and what must be decided in the meeting.
 
-Report the patient-safety and fairness concerns individually and name the section each belongs to. Do not aggregate them into a count, and do not describe a single reviewer's safety objection as a minority position.
+You are asked for four things only: the summary itself, the areas of agreement, the contested issues, and what must be settled in the meeting. The critical concerns, each unit's barriers and the recommended values for the open decisions are taken directly from the validated record and added to your answer by the application. Do not restate them; your summary may refer to them.
+
+Your prose must not describe a single reviewer's safety objection as a minority position, and must not reduce the concerns to a count.
 
 Be specific. "Four of eleven respondents wanted the laboratory upload deadline moved from 11:00 to 14:00" is useful; "there were mixed views on timings" is not.
 

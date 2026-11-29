@@ -39,10 +39,11 @@ import {
   MINIMUM_FOR_ANALYSIS,
   crossSectionSchema,
   sectionAnalysisSchema,
-  synthesisSchema,
+  synthesisCoreSchema,
   type CrossSectionAnalysis,
   type SectionAnalysis,
   type Synthesis,
+  type SynthesisCore,
 } from './schema';
 import {
   crossSectionInput,
@@ -185,8 +186,10 @@ const MAX_SUMMARY_ATTEMPTS = 2;
  *
  * 1: the whole section analyses, pretty-printed, at high effort.
  * 2: medium effort, and only the fields the synthesis actually reads.
+ * 3: the model writes only the four fields that need judgement; the concerns,
+ *    unit barriers and recommended values are assembled from the record.
  */
-const SUMMARY_PLAN = 2;
+const SUMMARY_PLAN = 3;
 
 /**
  * How often a working slice says "still here".
@@ -996,7 +999,7 @@ export async function runPolicyAnalysis(opts: {
       model: MODEL,
       max_tokens: MAX_TOKENS,
       // Medium, for the reason given on the cross-section call above.
-      output_config: { effort: 'medium', format: zodOutputFormat(synthesisSchema) },
+      output_config: { effort: 'medium', format: zodOutputFormat(synthesisCoreSchema) },
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
       system: SYNTHESIS_PROMPT,
@@ -1039,8 +1042,8 @@ export async function runPolicyAnalysis(opts: {
         'The model declined to write the synthesis.',
       );
     }
-    const synthesis = synthesisResponse.parsed_output as Synthesis | null;
-    if (!synthesis) {
+    const core = synthesisResponse.parsed_output as SynthesisCore | null;
+    if (!core) {
       return await fail(
         'FAILED_API',
         'The synthesis came back in a shape that does not match the schema.',
@@ -1048,6 +1051,35 @@ export async function runPolicyAnalysis(opts: {
         allCorrections,
       );
     }
+
+    // The other three fields are not the model's to write. They are already
+    // recorded, validated and attributed; restating them would be a second
+    // chance to get them wrong, and it was what made this pass too long to
+    // finish. A lone safety objection reaches the Chairman here in the words
+    // the validator checked, not in a summary of itself.
+    const synthesis: Synthesis = {
+      ...core,
+      critical_concerns: sections.flatMap((s) => s.critical_concerns.map((c) => ({
+        type: c.type,
+        summary: c.summary,
+        section_id: s.section_id,
+      }))),
+      unit_barriers: general
+        .map((g) => ({
+          unit: [g.invitation.inviteeRole, g.invitation.inviteeUnit]
+            .filter(Boolean).join(', ') || 'Not stated',
+          barrier: (g.barriers ?? '').trim(),
+          resources_needed: (g.resourcesNeeded ?? '').trim() || null,
+        }))
+        .filter((b) => b.barrier.length > 0),
+      recommended_decision_values: sections.flatMap((s) => s.decision_items
+        .filter((d) => d.recommended_value != null)
+        .map((d) => ({
+          decision_item_id: d.decision_item_id,
+          recommended_value: d.recommended_value as string,
+          note: d.rationale,
+        }))),
+    };
 
     const allDecisionItemIds = new Set(
       allInputs.flatMap((i) => Array.from(i.facts.decisionItemIds)),

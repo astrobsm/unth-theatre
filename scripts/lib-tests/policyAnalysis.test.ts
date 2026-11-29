@@ -1173,6 +1173,37 @@ describe('the run survives being cut off, without paying twice', () => {
     expect(run).toContain('summaryPlan: SUMMARY_PLAN');
   });
 
+  it('asks the model only for the parts that need judgement', () => {
+    // Three of the synthesis's seven fields are not opinions. Every critical
+    // concern is already recorded, validated and attributed on its section.
+    // Every unit's barriers are the words that unit typed. Every recommended
+    // value is already on its decision item. Asking for them again cost a
+    // quarter of a million output tokens and did not fit in one request --
+    // and offered the model a second chance to restate a safety concern.
+    expect(run).toContain('zodOutputFormat(synthesisCoreSchema)');
+    expect(run).not.toContain('zodOutputFormat(synthesisSchema)');
+  });
+
+  it('assembles the concerns, barriers and values from the RECORD', () => {
+    // The module's rule is that the record wins over the model. For these
+    // three it is no longer an instruction in a prompt; it is the shape of
+    // the call, and the model cannot reach them.
+    expect(run).toContain('const synthesis: Synthesis = {');
+    expect(run).toContain('s.critical_concerns.map');
+    expect(run).toContain('recommended_decision_values: sections.flatMap');
+    expect(run).toContain('unit_barriers: general');
+    // A lone safety objection must arrive in the words the validator checked.
+    expect(run).toMatch(/critical_concerns:[\s\S]{0,200}summary: c\.summary/);
+  });
+
+  it('counts attempts against the approach that was actually tried', () => {
+    // The synthesis gave up twice at plan 2. Plan 3 is a different pass, so
+    // the run must be willing to try it rather than refuse on the old
+    // verdict -- which is the whole reason the plan number exists.
+    const plan = Number(run.match(/const SUMMARY_PLAN = (\d+);/)![1]);
+    expect(plan).toBeGreaterThanOrEqual(3);
+  });
+
   it('bounds the ROUND at fifteen dollars, not just each run of it', () => {
     // The per-run ceiling cannot see the round. A refused run is not
     // resumable, so each press after a refusal opens a new run with a fresh

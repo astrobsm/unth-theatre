@@ -148,6 +148,38 @@ export const synthesisSchema = z.object({
 export type Synthesis = z.infer<typeof synthesisSchema>;
 
 /**
+ * The part of the synthesis the MODEL writes.
+ *
+ * Three of the seven fields above are not opinions and never were. Every
+ * critical concern is already recorded, validated and attributed on its own
+ * section's analysis. Every unit's barriers are the words that unit typed
+ * into its own box. Every recommended decision value is already on the
+ * decision item it belongs to. Asking the model to write them out again
+ * produced a quarter of a million output tokens, took longer than a request
+ * is allowed to take, and -- worse than either -- offered it the chance to
+ * restate a safety concern in its own words.
+ *
+ * So the server assembles those three from the record and asks for only what
+ * genuinely needs judgement: the prose, what the committee agreed, what it
+ * disputes, and what must be settled in the room. The module's rule that the
+ * record wins over the model stops being an instruction in a prompt and
+ * becomes the shape of the call.
+ */
+export const synthesisCoreSchema = z.object({
+  executive_summary: z.string().describe('Plain prose for a ten-minute read.'),
+  areas_of_agreement: z.array(z.string()),
+  contested_issues: z.array(z.object({
+    summary: z.string(),
+    section_ids: z.array(z.string()),
+  })),
+  for_the_meeting: z.array(z.string()).describe(
+    'What the committee must settle in the room, because the responses do not.',
+  ),
+});
+
+export type SynthesisCore = z.infer<typeof synthesisCoreSchema>;
+
+/**
  * Below this many engaged responses, a section is reported as insufficient
  * rather than analysed.
  *
