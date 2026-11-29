@@ -1068,6 +1068,37 @@ describe('the run survives being cut off, without paying twice', () => {
     expect(run).toMatch(/leaveForNextSlice[\s\S]{0,600}parse structured output/);
   });
 
+  it('tells the SDK how long it may wait, on EVERY call', () => {
+    // With no `timeout` the SDK works one out from max_tokens and, above
+    // about 21,333, refuses to send at all: "Streaming is required for
+    // operations that may take longer than 10 minutes". The section calls
+    // always passed one; the two summary calls passed no options whatever, so
+    // raising MAX_TOKENS to stop replies being truncated made them
+    // unsendable. Every parse() call must carry its own deadline.
+    const calls = run.match(/client\.beta\.messages\.parse\(/g) ?? [];
+    expect(calls.length).toBe(3);
+    expect(run).toContain('const summaryCallOptions = ()');
+    expect((run.match(/summaryCallOptions\(\)\)/g) ?? []).length).toBe(2);
+    // And the budget must stay above the line that made this bite, or the
+    // truncation comes back.
+    const maxTokens = Number(run.match(/const MAX_TOKENS = ([\d_]+);/)![1].replace(/_/g, ''));
+    expect(maxTokens).toBeGreaterThan(21_333);
+  });
+
+  it('leaves the two summary passes for the next slice if time is short', () => {
+    // They read every analysed section, cannot be split, and are the most
+    // expensive calls in the run. Starting one with thirty seconds left
+    // spends the money and loses the answer. By then every section is banked,
+    // so handing back costs a round trip and nothing else.
+    const summaryMin = Number(run.match(/const SUMMARY_MIN_MS = ([\d_]+);/)![1].replace(/_/g, ''));
+    const minCall = Number(run.match(/const MIN_CALL_MS = ([\d_]+);/)![1].replace(/_/g, ''));
+    expect(summaryMin).toBeGreaterThan(minCall);
+    expect(run).toContain('deadline - Date.now() < SUMMARY_MIN_MS');
+    // Handed back as still-running work, or the page stops instead of
+    // finishing the job.
+    expect(run).toMatch(/SUMMARY_MIN_MS\)[\s\S]{0,700}done: false/);
+  });
+
   it('bounds the ROUND at fifteen dollars, not just each run of it', () => {
     // The per-run ceiling cannot see the round. A refused run is not
     // resumable, so each press after a refusal opens a new run with a fresh

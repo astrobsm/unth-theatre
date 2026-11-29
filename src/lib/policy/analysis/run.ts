@@ -142,6 +142,17 @@ const SOFT_DEADLINE_MS = 200_000;
 const MIN_CALL_MS = 20_000;
 
 /**
+ * The least time worth starting the two summary calls with.
+ *
+ * They read every analysed section, so they are the longest calls in the run
+ * and the only ones that cannot be split. Starting one with thirty seconds
+ * left spends the money and loses the answer. Below this the pass hands back
+ * and the next slice does them on a full budget -- the sections are banked by
+ * then, so that costs nothing but a round trip.
+ */
+const SUMMARY_MIN_MS = 60_000;
+
+/**
  * How often a working slice says "still here".
  *
  * The route refuses a second slice while one is in flight and decides that
@@ -369,6 +380,23 @@ export async function runPolicyAnalysis(opts: {
     _sum: { costCents: true },
   }))._sum.costCents ?? 0;
   const roundSpend = () => roundSpentBefore + spend();
+
+  /**
+   * Request options for the two summary calls.
+   *
+   * They had NONE, which was wrong twice over. They are the longest calls in
+   * the run and had no deadline at all, so one could outlive the function
+   * that started it. And with no `timeout` the SDK works one out from
+   * max_tokens: above about 21,333 it refuses to send at all, with
+   * "Streaming is required for operations that may take longer than 10
+   * minutes". Raising MAX_TOKENS to 32000 to stop replies being truncated
+   * walked straight into that. Saying how long we are willing to wait answers
+   * both: the SDK stops guessing, and the call cannot outlive its slice.
+   */
+  const summaryCallOptions = () => ({
+    timeout: Math.max(MIN_CALL_MS, deadline - Date.now()),
+    maxRetries: 0,
+  });
 
   const chargeAndCheck = (u?: { input_tokens?: number; output_tokens?: number } | null) => {
     usage.inputTokens += u?.input_tokens ?? 0;
@@ -689,6 +717,27 @@ export async function runPolicyAnalysis(opts: {
       };
     }
 
+    if (deadline - Date.now() < SUMMARY_MIN_MS) {
+      return {
+        runId: run.id,
+        status: 'RUNNING',
+        message:
+          'Every section is analysed and saved. The two passes that read them all '
+          + 'together need more time than is left in this one, so they are left for the '
+          + 'next — nothing already done will be paid for again.',
+        sectionsAnalysed: sections.length,
+        sectionsSkipped: allInputs.length - inputs.length,
+        proposedChanges: 0,
+        corrections: allCorrections,
+        violations: [],
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        costCents: Math.round(spend()),
+        done: false,
+        remaining: 0,
+      };
+    }
+
     // ── Pass 2: cross-section consistency ──────────────────────────────
     const crossResponse = await client.beta.messages.parse({
       model: MODEL,
@@ -712,7 +761,7 @@ export async function runPolicyAnalysis(opts: {
           })),
         }),
       }],
-    });
+    }, summaryCallOptions());
     chargeAndCheck(crossResponse.usage);
     if (crossResponse.stop_reason === 'refusal') {
       throw new Refused(
@@ -787,7 +836,7 @@ export async function runPolicyAnalysis(opts: {
           ),
         ].join('\n'),
       }],
-    });
+    }, summaryCallOptions());
     chargeAndCheck(synthesisResponse.usage);
     if (synthesisResponse.stop_reason === 'refusal') {
       throw new Refused(
