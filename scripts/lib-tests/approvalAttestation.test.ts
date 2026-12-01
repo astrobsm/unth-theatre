@@ -232,3 +232,41 @@ describe('the screens ask only the grade it applies to', () => {
       .toContain('setConsultantDiscussed(false)');
   });
 });
+
+/**
+ * The screen is not the consultant's alone, and must not say it is.
+ *
+ * The name lived in FOUR places — modules.ts, the sidebar in layout.tsx, the
+ * page's own heading, and the assistant's guidance — so renaming the module
+ * changed the menu and left the page still headed "Consultant Anaesthetist
+ * Prescription Approval". A registrar opening it was told, in the largest
+ * type on the screen, that it was not for them.
+ */
+describe('the screen is named for everybody who may use it', () => {
+  const FILES = [
+    'src/lib/modules.ts',
+    'src/app/dashboard/layout.tsx',
+    'src/app/dashboard/prescription-approvals/page.tsx',
+    'src/app/api/assistant/chat/route.ts',
+  ];
+
+  it('no copy of the old consultant-only name survives', () => {
+    const stale = FILES.filter((f) => read(f).includes('Consultant Anaesthetist Prescription Approval'));
+    expect(stale).toEqual([]);
+  });
+
+  it('the page heading and the menu agree', () => {
+    for (const f of ['src/app/dashboard/layout.tsx',
+      'src/app/dashboard/prescription-approvals/page.tsx',
+      'src/lib/modules.ts']) {
+      expect(read(f), f).toContain('Anaesthetic Prescription Approval');
+    }
+  });
+
+  it('the page says who may approve', () => {
+    // So a registrar knows the screen is theirs before they hunt for a
+    // button, and a consultant knows the signature may not be their own.
+    expect(read('src/app/dashboard/prescription-approvals/page.tsx'))
+      .toContain('senior registrar on the case');
+  });
+});
