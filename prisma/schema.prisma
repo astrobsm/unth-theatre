@@ -4729,10 +4729,29 @@ model AnestheticPrescription {
   prescriptionDate DateTime @default(now())
 
   // Approval Info
-  approvedById    String? // Consultant anesthetist
+  approvedById    String? // Consultant anaesthetist, or the case senior registrar
   approvedByName  String?
   approvedAt      DateTime?
   rejectionReason String?
+
+  /// WHICH GRADE SIGNED IT.
+  ///
+  /// Approval was a consultant word, and 52 prescriptions sat waiting on one
+  /// person while the senior registrar who had assessed each patient and
+  /// written each prescription could do nothing. The senior registrar on the
+  /// case may now approve -- but pharmacy, the audit and the consultant are
+  /// entitled to see at a glance which grade signed, so it is recorded rather
+  /// than inferred from a name.
+  approvedByRole String?
+  /// The senior registrar attesting that the unit consultant was consulted.
+  ///
+  /// Required of a registrar-grade approval and of nobody else. It is the
+  /// whole basis on which the signature is delegated: not that the grade is
+  /// sufficient, but that the conversation happened.
+  consultantDiscussed     Boolean @default(false)
+  /// Which consultant. Optional, because the attestation stands without it --
+  /// but a name is what makes it checkable, so the form asks.
+  consultantDiscussedName String?
 
   // Pharmacist Info
   packedById   String? // Pharmacist who packed medications

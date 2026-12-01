@@ -29,6 +29,7 @@ import { prisma } from '@/lib/prisma';
 import { livePrescription } from '@/lib/anaesthesia/board';
 import { addDays, watToday } from '@/lib/anaesthesia/myCases';
 import { approveAnaestheticPrescription } from '@/lib/anaesthesia/approvePrescription';
+import { checkAttestation, needsConsultantAttestation } from '@/lib/anaesthesia/approvalAttestation';
 
 export const dynamic = 'force-dynamic';
 
@@ -51,6 +52,24 @@ export async function POST(request: NextRequest) {
     const asked: string[] | null = Array.isArray(body?.prescriptionIds)
       ? body.prescriptionIds.map(String)
       : null;
+
+    // The senior registrar's attestation, for the whole batch. Judged
+    // against the role on the SESSION, never against anything sent here.
+    const consultantDiscussed = body?.consultantDiscussed === true;
+    const consultantDiscussedName = typeof body?.consultantDiscussedName === 'string'
+      ? body.consultantDiscussedName.trim().slice(0, 120)
+      : null;
+
+    // REFUSED BEFORE ANYTHING IS SIGNED, not per prescription. A registrar
+    // who has not confirmed the conversation must not have the first three
+    // of eight approved and the rest refused.
+    const gate = checkAttestation({ role: user.role, consultantDiscussed });
+    if (!gate.ok) {
+      return NextResponse.json(
+        { error: gate.problem, code: 'ATTESTATION_REQUIRED' },
+        { status: 400 },
+      );
+    }
 
     const raw = Number(body?.days ?? 7);
     const days = Number.isFinite(raw) ? Math.min(Math.max(Math.trunc(raw), 0), 30) : 7;
@@ -156,8 +175,12 @@ export async function POST(request: NextRequest) {
       const outcome = await approveAnaestheticPrescription({
         prescriptionId: c.id,
         approved: true,
-        approvalNotes: 'Approved from the consultant dashboard.',
-        actor: { id: user.id, name: user.name ?? null },
+        approvalNotes: needsConsultantAttestation(user.role)
+          ? 'Approved from the anaesthetist dashboard.'
+          : 'Approved from the consultant dashboard.',
+        actor: { id: user.id, name: user.name ?? null, role: user.role ?? null },
+        consultantDiscussed,
+        consultantDiscussedName,
       });
 
       if (outcome.ok) {
@@ -170,7 +193,9 @@ export async function POST(request: NextRequest) {
           approved: false,
           reason: outcome.reason === 'ALREADY_APPROVED'
             ? 'already approved'
-            : 'no longer there',
+            : outcome.reason === 'ATTESTATION_REQUIRED'
+              ? 'the consultant discussion was not confirmed'
+              : 'no longer there',
         });
       }
     }

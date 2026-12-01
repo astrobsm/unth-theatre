@@ -3,6 +3,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useSession } from 'next-auth/react';
 import {
+  ATTESTATION_DETAIL,
+  ATTESTATION_LABEL,
+  needsConsultantAttestation,
+} from '@/lib/anaesthesia/approvalAttestation';
+import {
   CheckCircle,
   XCircle,
   Clock,
@@ -98,6 +103,21 @@ export default function PrescriptionApprovalsPage() {
    *  because the dialog needs its current medications to start from. */
   const [amending, setAmending] = useState<Prescription | null>(null);
   const [approvalNotes, setApprovalNotes] = useState('');
+  /**
+   * The senior registrar's attestation.
+   *
+   * Shown only to the grade it applies to. A consultant signing their own
+   * case attests to nothing, and a box some people must tick untruthfully
+   * to get their work done is worse than no box.
+   *
+   * The SERVER decides whether it is required, from the session role. This
+   * only decides whether to ask.
+   */
+  const [consultantDiscussed, setConsultantDiscussed] = useState(false);
+  const [consultantDiscussedName, setConsultantDiscussedName] = useState('');
+  const mustAttest = needsConsultantAttestation(
+    (session?.user as { role?: string } | undefined)?.role,
+  );
   const [refreshing, setRefreshing] = useState(false);
   /**
    * The operating day being looked at, or null for every date.
@@ -148,11 +168,20 @@ export default function PrescriptionApprovalsPage() {
         body: JSON.stringify({
           approved: true,
           approvalNotes: approvalNotes || undefined,
+          consultantDiscussed: mustAttest ? consultantDiscussed : undefined,
+          consultantDiscussedName: mustAttest
+            ? (consultantDiscussedName.trim() || undefined)
+            : undefined,
         }),
       });
 
       if (res.ok) {
         setApprovalNotes('');
+        // Cleared per approval, deliberately. The declaration is about ONE
+        // patient's drugs; carrying a tick from the last case to the next
+        // would turn an attestation into a setting.
+        setConsultantDiscussed(false);
+        setConsultantDiscussedName('');
         await fetchPrescriptions();
       } else {
         const error = await res.json();
@@ -810,6 +839,46 @@ export default function PrescriptionApprovalsPage() {
                         {/* Approval Notes Input (for pending prescriptions) */}
                         {rx.status === 'PENDING_APPROVAL' && (
                           <div className="border-t border-gray-200 pt-4">
+                            {/* THE SENIOR REGISTRAR’S AUTHORITY TO SIGN.
+
+                                Approval was a consultant word, and 52
+                                prescriptions sat waiting on one person while
+                                the registrar who had assessed each patient and
+                                written each prescription could do nothing. The
+                                registrar on the case may sign — on the basis of
+                                the conversation, which is therefore the thing
+                                recorded. */}
+                            {mustAttest && (
+                              <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3">
+                                <label className="flex cursor-pointer items-start gap-2.5">
+                                  <input
+                                    type="checkbox"
+                                    name="consultantDiscussed"
+                                    checked={consultantDiscussed}
+                                    onChange={(e) => setConsultantDiscussed(e.target.checked)}
+                                    className="mt-0.5 h-4 w-4 shrink-0"
+                                  />
+                                  <span>
+                                    <span className="block text-sm font-semibold text-amber-900">
+                                      {ATTESTATION_LABEL}
+                                    </span>
+                                    <span className="mt-1 block text-xs text-amber-800">
+                                      {ATTESTATION_DETAIL}
+                                    </span>
+                                  </span>
+                                </label>
+                                {consultantDiscussed && (
+                                  <input
+                                    type="text"
+                                    value={consultantDiscussedName}
+                                    onChange={(e) => setConsultantDiscussedName(e.target.value)}
+                                    placeholder="Which consultant? (recommended)"
+                                    aria-label="Consultant discussed with"
+                                    className="mt-2 w-full rounded-lg border border-amber-300 px-3 py-2 text-sm"
+                                  />
+                                )}
+                              </div>
+                            )}
                             <label className="block text-sm font-medium text-gray-700 mb-1">
                               Approval Notes (optional)
                             </label>
@@ -823,7 +892,10 @@ export default function PrescriptionApprovalsPage() {
                             <div className="mt-3 flex gap-3">
                               <button
                                 onClick={() => handleApprove(rx.id)}
-                                disabled={approving === rx.id}
+                                disabled={approving === rx.id || (mustAttest && !consultantDiscussed)}
+                                title={mustAttest && !consultantDiscussed
+                                  ? 'Confirm the consultant discussion above first.'
+                                  : undefined}
                                 className="flex-1 px-4 py-2.5 bg-green-600 text-white font-medium rounded-lg hover:bg-green-700 disabled:opacity-50 flex items-center justify-center gap-2"
                               >
                                 <CheckCircle className="w-4 h-4" />

@@ -110,7 +110,14 @@ export const MODULES: AppModule[] = [
   { id: 'patient-payment-guide', label: 'Patient Payment Guide', paths: ['/dashboard/patient-payment-guide'], defaultRoles: ['SURGEON', 'CONSULTANT_SURGEON', 'CONSULTANT_ANAESTHETIST', 'ANAESTHETIST', 'SCRUB_NURSE', 'RECOVERY_ROOM_NURSE', ...ADMIN_VIEWERS], category: 'Pre-Op' },
   { id: 'anaesthetist-board', label: 'Anaesthetist Review Board', paths: ['/dashboard/anaesthetist-board'], defaultRoles: ['ANAESTHETIST', 'CONSULTANT_ANAESTHETIST'], category: 'Pre-Op' },
   { id: 'preop-reviews', label: 'Pre-op Reviews', paths: ['/dashboard/preop-reviews'], defaultRoles: ['ANAESTHETIST', 'CONSULTANT_ANAESTHETIST', 'SURGEON', 'CONSULTANT_SURGEON'], category: 'Pre-Op' },
-  { id: 'prescription-approvals', label: 'Consultant Anaesthetist Prescription Approval', paths: ['/dashboard/prescription-approvals'], defaultRoles: ['CONSULTANT_ANAESTHETIST', 'PHARMACIST'], category: 'Pre-Op' },
+  // ANAESTHETIST is the senior registrar grade, and it is here because the
+  // rule in lib/anaesthesia/caseAccess.ts has always let an anaesthetist
+  // ATTACHED to a case approve it -- the bulk endpoint and the dashboard
+  // card both honoured that, and only this screen did not. 52 prescriptions
+  // sat pending on 1 December behind a door the registrar could not open.
+  // The page shows each of them only their own cases; a registrar-grade
+  // approval carries an attestation that the unit consultant was consulted.
+  { id: 'prescription-approvals', label: 'Anaesthetic Prescription Approval', paths: ['/dashboard/prescription-approvals'], defaultRoles: ['CONSULTANT_ANAESTHETIST', 'ANAESTHETIST', 'PHARMACIST'], category: 'Pre-Op' },
   // Renamed from "Pharmacy" on 25 November 2026, when the NHIA desk was
   // added. A LABEL CHANGE ONLY: the module id, the path and every row of
   // history stay as they are, because renaming the id would orphan the

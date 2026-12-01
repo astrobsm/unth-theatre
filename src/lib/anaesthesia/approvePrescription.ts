@@ -15,10 +15,19 @@
 
 import { prisma } from '@/lib/prisma';
 import { triggerRadio } from '@/lib/radioEvents';
+import { attestationNote, checkAttestation } from './approvalAttestation';
 
 export interface ApproveActor {
   id: string;
   name?: string | null;
+  /**
+   * The approver's grade, from the SESSION and never from the client.
+   *
+   * It decides whether an attestation is required, so a client able to
+   * supply it could sign a registrar's approval as though a consultant
+   * had given it.
+   */
+  role?: string | null;
 }
 
 export interface ApprovePrescriptionArgs {
@@ -27,11 +36,16 @@ export interface ApprovePrescriptionArgs {
   approvalNotes?: string;
   rejectionReason?: string;
   actor: ApproveActor;
+  /** The senior registrar confirming the unit consultant was consulted. */
+  consultantDiscussed?: boolean;
+  /** Which consultant, where they named one. */
+  consultantDiscussedName?: string | null;
 }
 
 export type ApproveResult =
   | { ok: true; prescription: Record<string, unknown>; isLateArrival: boolean }
-  | { ok: false; reason: 'NOT_FOUND' | 'ALREADY_APPROVED' };
+  | { ok: false; reason: 'NOT_FOUND' | 'ALREADY_APPROVED' }
+  | { ok: false; reason: 'ATTESTATION_REQUIRED'; problem: string };
 
 /**
  * Approval after 6 PM on the day before surgery is late.
@@ -49,7 +63,23 @@ export function approvalDeadlineFor(surgeryDate: Date | string): Date {
 export async function approveAnaestheticPrescription(
   args: ApprovePrescriptionArgs,
 ): Promise<ApproveResult> {
-  const { prescriptionId, approved, approvalNotes, rejectionReason, actor } = args;
+  const {
+    prescriptionId, approved, approvalNotes, rejectionReason, actor,
+    consultantDiscussed, consultantDiscussedName,
+  } = args;
+
+  // ON WHAT AUTHORITY. A senior registrar named on the case may sign,
+  // having spoken to the unit consultant -- and the conversation is the
+  // thing recorded, because that is what the delegation rests on.
+  //
+  // Checked for an APPROVAL only. A rejection needs no attestation, and
+  // putting a declaration in front of sending a prescription back would
+  // discourage the safest thing anybody does on that screen.
+  const attestation = checkAttestation({ role: actor.role, consultantDiscussed });
+  if (approved && !attestation.ok) {
+    return { ok: false, reason: 'ATTESTATION_REQUIRED', problem: attestation.problem };
+  }
+  const attested = approved && attestation.ok && attestation.attested;
 
   const existing = await prisma.anestheticPrescription.findUnique({
     where: { id: prescriptionId },
@@ -72,6 +102,13 @@ export async function approveAnaestheticPrescription(
       approvedByName: approved ? (actor.name ?? null) : null,
       approvedAt: approved ? new Date() : null,
       rejectionReason: approved ? null : rejectionReason,
+      // Which grade signed, recorded rather than left to be inferred from
+      // a name that pharmacy may not recognise.
+      approvedByRole: approved ? (actor.role ?? null) : null,
+      consultantDiscussed: attested,
+      consultantDiscussedName: attested
+        ? ((consultantDiscussedName ?? '').trim() || null)
+        : null,
       isLateArrival,
       lateArrivalFlaggedAt: isLateArrival ? new Date() : null,
       approvalDeadline: deadline,
@@ -92,7 +129,14 @@ export async function approveAnaestheticPrescription(
       recordId: updated.id,
       changes: JSON.stringify({
         approved,
-        notes: approvalNotes || rejectionReason,
+        // In words as well as in a column. This is what somebody reads on
+        // the case months later; a boolean named consultantDiscussed is
+        // not something anybody goes looking for.
+        notes: [approvalNotes, attested ? attestationNote(consultantDiscussedName) : null]
+          .filter(Boolean).join(' ') || rejectionReason,
+        approvedByRole: approved ? (actor.role ?? null) : null,
+        consultantDiscussed: attested,
+        consultantDiscussedName: attested ? (consultantDiscussedName ?? null) : null,
       }),
     },
   });
@@ -109,7 +153,11 @@ export async function approveAnaestheticPrescription(
     await triggerRadio({
       category: 'CONFIRMATION',
       title: 'Anaesthetic prescription approved',
-      message: `Anaesthetic prescription for ${patientName} has been reviewed and approved by ${actor.name ?? 'the consultant anaesthetist'}.${isLateArrival ? ' Note: late arrival flagged.' : ''} Pharmacy please proceed to pack the drugs.`,
+      // Says WHO and at what grade. Pharmacy is being told to pack drugs on
+      // the strength of this call, and "approved by the consultant" when a
+      // registrar signed would be the announcement telling them something
+      // untrue.
+      message: `Anaesthetic prescription for ${patientName} has been reviewed and approved by ${actor.name ?? 'the anaesthetist on the case'}${attested ? ', senior registrar, having discussed it with the unit consultant' : ''}.${isLateArrival ? ' Note: late arrival flagged.' : ''} Pharmacy please proceed to pack the drugs.`,
       location: theatreName,
       priority: 60,
       triggeredById: actor.id,

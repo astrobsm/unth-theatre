@@ -13,6 +13,10 @@ const approvePrescriptionSchema = z.object({
   approved: z.boolean(),
   approvalNotes: z.string().optional(),
   rejectionReason: z.string().optional(),
+  // The senior registrar's attestation. The ROLE it is judged against
+  // comes from the session below, never from here.
+  consultantDiscussed: z.boolean().optional(),
+  consultantDiscussedName: z.string().trim().max(120).optional(),
 });
 
 export async function POST(
@@ -80,13 +84,24 @@ export async function POST(
             .filter(Boolean).join(' ')
         : validatedData.approvalNotes,
       rejectionReason: validatedData.rejectionReason,
-      actor: { id: session.user.id, name: session.user.name },
+      actor: { id: session.user.id, name: session.user.name, role: session.user.role },
+      consultantDiscussed: validatedData.consultantDiscussed,
+      consultantDiscussedName: validatedData.consultantDiscussedName,
     });
 
     if (!result.ok) {
-      return result.reason === 'NOT_FOUND'
-        ? NextResponse.json({ error: 'Prescription not found' }, { status: 404 })
-        : NextResponse.json({ error: 'Prescription is already approved' }, { status: 400 });
+      if (result.reason === 'NOT_FOUND') {
+        return NextResponse.json({ error: 'Prescription not found' }, { status: 404 });
+      }
+      // Named so the screen can show the declaration rather than a refusal
+      // the registrar cannot act on.
+      if (result.reason === 'ATTESTATION_REQUIRED') {
+        return NextResponse.json(
+          { error: result.problem, code: 'ATTESTATION_REQUIRED' },
+          { status: 400 },
+        );
+      }
+      return NextResponse.json({ error: 'Prescription is already approved' }, { status: 400 });
     }
 
     return NextResponse.json(result.prescription);

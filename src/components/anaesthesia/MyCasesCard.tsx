@@ -21,6 +21,12 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useSession } from 'next-auth/react';
+import {
+  ATTESTATION_DETAIL,
+  ATTESTATION_LABEL,
+  needsConsultantAttestation,
+} from '@/lib/anaesthesia/approvalAttestation';
 import Link from 'next/link';
 import {
   AlertTriangle, CheckCircle2, ChevronRight, ClipboardCheck, Loader2, Stethoscope,
@@ -89,6 +95,26 @@ export default function MyAnaesthesiaCasesCard() {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [blocked, setBlocked] = useState<{ label: string; reason: string }[]>([]);
+  /**
+   * The senior registrar's attestation.
+   *
+   * Asked of the registrar grade and of nobody else: a consultant signing
+   * their own case attests to nothing. The SERVER decides whether it is
+   * required, from the session role; this only decides whether to ask, and
+   * refuses the whole batch before anything is signed if it is missing.
+   */
+  const { data: session } = useSession();
+  const mustAttest = needsConsultantAttestation(
+    (session?.user as { role?: string } | undefined)?.role,
+  );
+  const [consultantDiscussed, setConsultantDiscussed] = useState(false);
+  const [consultantDiscussedName, setConsultantDiscussedName] = useState('');
+  const attestation = () => (mustAttest
+    ? {
+      consultantDiscussed,
+      consultantDiscussedName: consultantDiscussedName.trim() || undefined,
+    }
+    : {});
 
   const load = useCallback(async () => {
     try {
@@ -114,7 +140,7 @@ export default function MyAnaesthesiaCasesCard() {
       const res = await fetch('/api/anaesthesia/my-cases/approve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prescriptionIds: [prescriptionId] }),
+        body: JSON.stringify({ prescriptionIds: [prescriptionId], ...attestation() }),
       });
       const d = await res.json();
       setNote(d.error || d.message || 'Done.');
@@ -134,12 +160,16 @@ export default function MyAnaesthesiaCasesCard() {
       const res = await fetch('/api/anaesthesia/my-cases/approve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ ...attestation() }),
       });
       const d = await res.json();
       setNote(d.error || d.message || 'Done.');
       setBlocked(d.blocked ?? []);
       setConfirming(false);
+      // Cleared after each batch. The declaration is about these patients'
+      // drugs; carrying it to the next list would make it a setting.
+      setConsultantDiscussed(false);
+      setConsultantDiscussedName('');
       await load();
     } catch {
       setNote('Could not reach the server.');
@@ -208,10 +238,48 @@ export default function MyAnaesthesiaCasesCard() {
                   </li>
                 ))}
               </ul>
+              {/* THE SENIOR REGISTRAR’S AUTHORITY TO SIGN. Asked once for the
+                  batch and refused server-side before anything is signed, so a
+                  registrar who has not confirmed the conversation cannot have
+                  the first three of eight approved and the rest rejected. */}
+              {mustAttest && (
+                <div className="mb-3 rounded-lg border border-amber-400 bg-white p-3">
+                  <label className="flex cursor-pointer items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      name="consultantDiscussed"
+                      checked={consultantDiscussed}
+                      onChange={(e) => setConsultantDiscussed(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-gray-900">
+                        {ATTESTATION_LABEL}
+                      </span>
+                      <span className="mt-1 block text-xs text-gray-600">
+                        {ATTESTATION_DETAIL}
+                      </span>
+                    </span>
+                  </label>
+                  {consultantDiscussed && (
+                    <input
+                      type="text"
+                      value={consultantDiscussedName}
+                      onChange={(e) => setConsultantDiscussedName(e.target.value)}
+                      placeholder="Which consultant? (recommended)"
+                      aria-label="Consultant discussed with"
+                      className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    />
+                  )}
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 <button
                   onClick={approveAll}
-                  disabled={busy !== null}
+                  disabled={busy !== null || (mustAttest && !consultantDiscussed)}
+                  title={mustAttest && !consultantDiscussed
+                    ? 'Confirm the consultant discussion above first.'
+                    : undefined}
                   className="bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2"
                 >
                   {busy === 'all' ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
