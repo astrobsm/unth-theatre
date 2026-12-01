@@ -151,13 +151,50 @@ else
 fi
 
 step "4/6  Building"
+#
+# BUILT BESIDE THE RUNNING APP, NEVER UNDERNEATH IT.
+#
+# `next build` used to write straight into .next — the directory the live
+# server reads. Next serves chunks lazily, BY PATH, at request time, so for the
+# whole of a multi-minute build the running app was reading a tree being
+# rewritten under it. That is where this box's 502s came from.
+#
+# Stopping the app first does not fix that. It converts a few minutes of 502s
+# into a few minutes of nothing at all, and it removes the protection this
+# script is built around — that a FAILED build leaves the previous one serving.
+# On 1 December that is exactly what happened: the build refused for an
+# unrelated reason and the server stayed down because it had been stopped.
+#
+# So: build into .next-build, check it is a real build, and rename it into
+# place. The live tree is untouched for the entire build. The only disruption
+# left is the pm2 restart at step 5, which is seconds.
+#
+# THE THREE-WAY ROTATION keeps the webpack cache. The old live tree becomes the
+# next deploy's staging directory, so .next-build always arrives warm. Building
+# into a fresh directory every time would be correct and much slower.
+STAGE_DIR=".next-build"
 if [[ $CHECK -eq 1 ]]; then
-  echo "  would run: npm run build:server   (generate + next build, NO migrate)"
+  echo "  would run: NEXT_DIST_DIR=$STAGE_DIR npm run build:server   (beside the live .next)"
+  echo "  would then rename $STAGE_DIR into .next once BUILD_ID exists"
 else
   # Explicitly build:server. `build` would target the cloud through .env.
-  as_app "npm run build:server" || die "build failed — the app has NOT been restarted, so the
-        previous build is still serving. Fix the build and run this again."
-  ok "built"
+  as_app "NEXT_DIST_DIR=$STAGE_DIR npm run build:server" || die "build failed — nothing was
+        swapped, so the previous build is still serving. Fix the build and run this again."
+
+  # A build that ended early leaves a directory that looks plausible and serves
+  # 502s. BUILD_ID is written last and is the cheapest proof the tree is whole;
+  # it is also the first thing to check by hand when this box serves 502s.
+  as_app "test -f $STAGE_DIR/BUILD_ID" || die "the build produced no $STAGE_DIR/BUILD_ID, so it
+        did not finish. Nothing was swapped and the previous build is still serving."
+
+  # Two renames on one filesystem. The live tree is replaced in a single
+  # operation rather than rewritten file by file.
+  as_app "rm -rf .next-prev && { [ -d .next ] && mv .next .next-prev || true; } \
+          && mv $STAGE_DIR .next \
+          && { [ -d .next-prev ] && mv .next-prev $STAGE_DIR || true; }" \
+    || die "the new build could not be moved into place. .next may be missing — check it and
+        re-run; nothing was deleted, the previous tree is .next-prev or $STAGE_DIR."
+  ok "built and swapped into place"
 fi
 
 step "5/6  Restarting both services"

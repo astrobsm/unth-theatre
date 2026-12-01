@@ -1,5 +1,18 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // WHERE THE BUILD IS WRITTEN. Default .next, overridable per build.
+  //
+  // A deploy used to run `next build` straight into the directory the LIVE
+  // server reads. Next serves chunks lazily, BY PATH, at request time, so
+  // for the whole of a multi-minute build the running app was reading a
+  // directory being rewritten underneath it. That is the 502s seen on the
+  // theatre server, and stopping the app first only traded them for an
+  // outage of the same length.
+  //
+  // scripts/local-server/deploy.sh now builds into .next-build and renames
+  // it into place once it is complete and verified. Start is unchanged:
+  // nothing sets this variable at run time, so the server serves .next.
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   reactStrictMode: true,
   compress: true,
   // Power on SWC minification
