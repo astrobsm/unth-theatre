@@ -73,6 +73,17 @@ export interface PreopConsent {
    * PreOperativeVisit.consentStatus = OBTAINED is that confirmation. It is a
    * clinical assertion by an identified nurse against a specific case, which is
    * what the requirement asks for.
+   *
+   * NOTHING SETS THIS TODAY, and that is structural rather than an
+   * oversight: both callers of checkPreopRequirements run at BOOKING,
+   * before any pre-operative visit exists, so the answer is always false
+   * there. It is kept for a caller that recomputes AFTER a visit.
+   *
+   * The confirmation still lands, by two narrower paths. The visit
+   * endpoint calls dischargeConsentDebt(), which removes CONSENT from the
+   * case's stored outstanding list; and every live reader asks
+   * consentOnRecord() in lib/consent/onRecord.ts, which counts the nurse's
+   * answer. See that file for the five disagreeing opinions it replaced.
    */
   confirmedAtPreopVisit?: boolean;
 }

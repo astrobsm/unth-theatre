@@ -6,6 +6,7 @@ import { patientIdentifier } from '@/lib/patients/patientNumber';
 import { PreOpVisitStatus } from '@prisma/client';
 import { clearanceFor } from '@/lib/preopVisitClearance';
 import { recordConsentDeclarationBreach } from '@/lib/consent/recordBreach.server';
+import { dischargeConsentDebt } from '@/lib/consent/dischargeDebt.server';
 
 export const dynamic = 'force-dynamic';
 
@@ -228,6 +229,15 @@ export async function POST(request: NextRequest) {
       foundNotes: body.consentNotes ?? null,
     });
 
+    // ── AND THE PATIENT IS NO LONGER HELD BY CONSENT ───────────────────
+    //
+    // She opened the folder and the signed form was in it. Surgery
+    // .preopOutstanding is written once at booking and never recomputed,
+    // so without this the call-for-patient board, the holding area and the
+    // surgeries list all went on showing the case blocked by a consent a
+    // named nurse had already confirmed.
+    await dischargeConsentDebt(surgeryId, body.consentStatus);
+
     return NextResponse.json(visit, { status: 201 });
   } catch (error) {
     console.error('Pre-operative visit POST error:', error);
@@ -272,6 +282,10 @@ export async function PUT(request: NextRequest) {
       foundByName: session.user.name ?? null,
       foundNotes: visit.consentNotes ?? null,
     });
+
+    // A visit CORRECTED to OBTAINED is the same confirmation arriving
+    // late, and must free the patient exactly as the first one would.
+    await dischargeConsentDebt(visit.surgeryId, visit.consentStatus);
 
     return NextResponse.json(visit);
   } catch (error) {

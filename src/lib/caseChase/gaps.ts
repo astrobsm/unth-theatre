@@ -24,6 +24,7 @@
 // ============================================================
 
 import { bookingLateness, LATE_CUTOFF_LABEL } from '@/lib/bookingLateness';
+import { consentOnRecord } from '@/lib/consent/onRecord';
 
 export type CaseGapCode = 'LATE_BOOKING' | 'CONSENT' | 'PRESCRIPTION' | 'CONSUMABLES';
 
@@ -122,6 +123,14 @@ export interface CaseForGaps {
   consentUploadedAt?: Date | string | null;
   consentSignedElectronically?: boolean | null;
   consentCompletedAt?: Date | string | null;
+  /**
+   * What the most recent pre-operative visit found in the folder.
+   *
+   * This was absent, and its absence is what chased surgeons for consents
+   * a nurse had already seen and recorded by name. Most consent in this
+   * hospital is paper in a folder; the nurse who opens it is the record.
+   */
+  latestVisitConsentStatus?: string | null;
 
   /** How many pharmacy lines exist for this case. */
   prescriptionCount?: number | null;
@@ -129,14 +138,14 @@ export interface CaseForGaps {
   consumableCount?: number | null;
 }
 
-/** Is there a consent the theatre can see? */
+/**
+ * Is there a consent the theatre can see?
+ *
+ * Delegated, so this file cannot hold a fifth opinion about it. See
+ * lib/consent/onRecord.ts for why there were five and what each one cost.
+ */
 export function hasConsent(c: CaseForGaps): boolean {
-  return Boolean(
-    c.consentFileName
-    || c.consentUploadedAt
-    || c.consentSignedElectronically
-    || c.consentCompletedAt,
-  );
+  return consentOnRecord(c);
 }
 
 /**

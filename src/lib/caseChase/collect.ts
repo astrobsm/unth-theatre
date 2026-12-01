@@ -84,6 +84,14 @@ export async function collectCasesWithGaps(from: string, to: string): Promise<Ch
       consentUploadedAt: true,
       consentSignedElectronically: true,
       consentCompletedAt: true,
+      // What the nurse found in the folder. Newest only: an OBTAINED
+      // recorded before a later visit found it missing must not outvote
+      // the later one.
+      preOperativeVisits: {
+        select: { consentStatus: true },
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+      },
       patient: { select: { name: true, folderNumber: true } },
       _count: { select: { consumableRequests: true, drugDressingRequests: true } },
     },
@@ -101,6 +109,7 @@ export async function collectCasesWithGaps(from: string, to: string): Promise<Ch
       consentUploadedAt: r.consentUploadedAt,
       consentSignedElectronically: r.consentSignedElectronically,
       consentCompletedAt: r.consentCompletedAt,
+      latestVisitConsentStatus: r.preOperativeVisits[0]?.consentStatus ?? null,
       // drugDressingRequests, and ONLY that: it is the same count the booking
       // form's own pre-op check uses, so the gap means the same thing here as
       // it does on the booking screen and on the case card.
