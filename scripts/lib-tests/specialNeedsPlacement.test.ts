@@ -67,7 +67,12 @@ describe('the blocking dialog can actually reach what it names', () => {
     // It referred to "consentUpload", which was not the name of any input,
     // so "Go to it" dead-ended on "that field is not on this part of the
     // form" — leaving somebody blocked with nowhere to go.
-    const named = page.match(/name: '([a-zA-Z]+)', label: 'Signed consent'/);
+    //
+    // Tolerant of line breaks between the two keys: the entry is several
+    // lines long now that it names the paper declaration, and a regex that
+    // insists on one line fails for formatting rather than for the thing it
+    // is protecting.
+    const named = page.match(/name:\s*'([a-zA-Z]+)',\s*label: 'Signed consent'/);
     expect(named, 'the consent blocker entry is gone').toBeTruthy();
     expect(page, `no input is named ${named![1]}`).toContain(`name="${named![1]}"`);
   });

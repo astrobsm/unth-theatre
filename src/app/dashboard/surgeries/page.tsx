@@ -198,6 +198,7 @@ export default function SurgeriesPage() {
         /// Declared on the booking: this unit has none. Distinct from "nobody named".
         noRegistrar?: boolean;
         noSeniorRegistrar?: boolean;
+        noHouseOfficer?: boolean;
         theatre: string | null;
         anaesthetists: {
           consultant: UnitContact;
@@ -1215,6 +1216,9 @@ export default function SurgeriesPage() {
                               : []),
                             ...(u.team.noRegistrar
                               ? ([['Registrar', { name: 'Unit has no registrar', phone: null }]] as [string, { name: string; phone: string | null } | null][])
+                              : []),
+                            ...(u.team.noHouseOfficer
+                              ? ([['House officer', { name: 'Unit has no house officer', phone: null }]] as [string, { name: string; phone: string | null } | null][])
                               : []),
                           ]}
                         />

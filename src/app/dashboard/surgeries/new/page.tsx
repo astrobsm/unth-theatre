@@ -38,7 +38,12 @@ import dynamic from 'next/dynamic';
 const SmartTextInput = dynamic(() => import('@/components/SmartTextInput'), { ssr: false });
 import SurgicalTeamMemberPicker from '@/components/SurgicalTeamMemberPicker';
 import PhoneLink from '@/components/PhoneLink';
-import ConsentFormFields, { emptyConsentForm, isConsentSigned, type ConsentForm } from '@/components/ConsentFormFields';
+import ConsentFormFields, { consentSignatureGap, emptyConsentForm, isConsentSigned, type ConsentForm } from '@/components/ConsentFormFields';
+import {
+  consentSatisfiesBooking,
+  PAPER_DECLARATION_DETAIL,
+  PAPER_DECLARATION_LABEL,
+} from '@/lib/consent/paperDeclaration';
 import { formatAge } from '@/lib/age';
 import {
   assistantsAsTeamMembers, gradeForAccountRole, mergeTeamMembers, primaryAssistantId,
@@ -271,6 +276,10 @@ export default function NewSurgeryPage() {
    */
   const [noUnitRegistrar, setNoUnitRegistrar] = useState(false);
   const [noUnitSeniorRegistrar, setNoUnitSeniorRegistrar] = useState(false);
+  // The third vacant post. House officers were required on every case
+  // with no way to say the post was empty, so a unit without one could
+  // not book at all.
+  const [noUnitHouseOfficer, setNoUnitHouseOfficer] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   // Codes shown to the surgeon after a successful booking, to hand to the patient.
@@ -733,6 +742,22 @@ export default function NewSurgeryPage() {
   /// 12 MP image takes a second or two, and a button that does nothing for
   /// two seconds gets pressed again.
   const [consentCompressing, setConsentCompressing] = useState(false);
+  /**
+   * THE THIRD ROUTE: the form is signed, on paper, in the folder on the ward.
+   *
+   * Which is how most consent in this hospital actually exists. The form
+   * recognised a photograph and an on-screen signature and nothing else, so a
+   * surgeon who had properly consented a patient an hour earlier could not
+   * book the case without walking back to the ward for the folder and a
+   * camera. What that produced was not better consent — it was cases theatre
+   * never heard about, which is the failure this module exists to stop.
+   *
+   * A DECLARATION, not a document, and it buys exactly one thing: the case
+   * goes on the list. The holding area still wants the form, and the nurse
+   * opens the folder at the pre-operative visit. See
+   * lib/consent/paperDeclaration.ts for what happens when she finds nothing.
+   */
+  const [consentOnPaper, setConsentOnPaper] = useState(false);
   /// "4.8 MB -> 740 KB", so somebody can see it worked.
   const [consentNote, setConsentNote] = useState('');
   const [consentError, setConsentError] = useState<string>('');
@@ -1260,12 +1285,14 @@ export default function NewSurgeryPage() {
       participatingUnits,
       noUnitRegistrar,
       noUnitSeniorRegistrar,
+      noUnitHouseOfficer,
       specialNeeds,
       removedBundleIds: removedBundleIdsRef.current,
       selectedConsumables,
       selectedDrugs,
       consentFile,
       consentForm,
+      consentOnPaper,
       preopOverrideReason,
       fields,
     } as BookingDraft;
@@ -1275,8 +1302,9 @@ export default function NewSurgeryPage() {
     scheduledDate, scheduledTime, estimatedDuration,
     payerCategory, payerSchemeId, payerIsNyscCorps, magnitude, anesthesiaType,
     localAnaestheticId, needBloodTransfusion, bloodUnits, otherSpecialNeeds, postOpDestination,
-    isDayCase, admissionType, teamMembers, noUnitRegistrar, noUnitSeniorRegistrar, specialNeeds,
-    selectedConsumables, selectedDrugs, consentFile, consentForm, preopOverrideReason,
+    isDayCase, admissionType, teamMembers, noUnitRegistrar, noUnitSeniorRegistrar,
+    noUnitHouseOfficer, specialNeeds,
+    selectedConsumables, selectedDrugs, consentFile, consentForm, consentOnPaper, preopOverrideReason,
   ]);
 
   /** Put a saved draft back into the form. */
@@ -1319,6 +1347,7 @@ export default function NewSurgeryPage() {
     if (d.participatingUnits !== undefined) setParticipatingUnits(d.participatingUnits as never);
     setNoUnitRegistrar(pick(d.noUnitRegistrar, false));
     setNoUnitSeniorRegistrar(pick(d.noUnitSeniorRegistrar, false));
+    setNoUnitHouseOfficer(pick(d.noUnitHouseOfficer, false));
     if (d.specialNeeds !== undefined) setSpecialNeeds(d.specialNeeds as never);
     removedBundleIdsRef.current = pick(d.removedBundleIds, []);
     if (d.selectedConsumables !== undefined) setSelectedConsumables(d.selectedConsumables as never);
@@ -1334,6 +1363,10 @@ export default function NewSurgeryPage() {
       /* nothing kept, or unreadable */
     }
     if (d.consentForm !== undefined) setConsentForm(d.consentForm as never);
+    // NOT pick(). A draft saved before this field existed carries nothing,
+    // and restoring it as false is correct: an undertaking about a patient
+    // is made by the person booking, never inherited from a blank.
+    setConsentOnPaper(d.consentOnPaper === true);
     setPreopOverrideReason(pick(d.preopOverrideReason, ''));
 
     setStep(atStep);
@@ -1845,14 +1878,32 @@ export default function NewSurgeryPage() {
       // exemption to make here: an elective case means a patient who is
       // awake, expected, and able to sign.
       //
-      // EITHER ROUTE SATISFIES IT. A photograph of the signed paper and a
-      // consent signed on screen are the same undertaking by the same
-      // patient, and the app already treats the electronic one as consent
-      // everywhere else — the holding area, the pre-op assessment. Demanding
-      // the photograph as well would mean a ward that had gone paperless
-      // could not book a case at all.
-      if (!consentFile && !isConsentSigned(consentForm)) {
-        essentials.push('the signed consent');
+      // ANY OF THE THREE ROUTES SATISFIES IT. A photograph of the signed
+      // paper and a consent signed on screen are the same undertaking by the
+      // same patient, and the app already treats the electronic one as
+      // consent everywhere else — the holding area, the pre-op assessment.
+      //
+      // The third is the declaration: the form is signed, on paper, in the
+      // folder on the ward, which is how most consent in this hospital
+      // actually exists. Refusing the booking until somebody fetches the
+      // folder and photographs it does not produce a photograph; it produces
+      // a case that goes on no list. It is not evidence and it is not
+      // treated as evidence — it lets the case onto the list, the holding
+      // area still wants the form, and the nurse opens the folder the day
+      // before. See lib/consent/paperDeclaration.ts.
+      const consentGap = consentSignatureGap(consentForm);
+      if (!consentSatisfiesBooking({
+        hasUploadedFile: !!consentFile,
+        signedElectronically: isConsentSigned(consentForm),
+        declaredOnPaper: consentOnPaper,
+      })) {
+        // "Even when consent is signed it still demands consent" — reported
+        // from the ward, and it was a true account of a form that needs TWO
+        // signatures and named neither. Half a consent is still not a
+        // consent, so the rule does not move; the sentence does.
+        essentials.push(consentGap
+          ? `${consentGap} on the consent`
+          : 'the signed consent');
       }
       if (essentials.length) {
         setLoading(false);
@@ -1872,7 +1923,20 @@ export default function NewSurgeryPage() {
             ...(selectedPatientId ? [] : [{ name: 'patientSearch', label: 'Patient', message: 'Search for the patient and select them.' }]),
             ...(String(fd.get('procedureName') ?? '').trim() ? [] : [{ name: 'procedureName', label: 'Procedure', message: 'Pick it from the list, or choose “Other” and name it.' }]),
             ...(String(fd.get('scheduledDate') ?? '').trim() ? [] : [{ name: 'scheduledDate', label: 'Date', message: 'The day theatre should expect the patient.' }]),
-            ...(consentFile || isConsentSigned(consentForm) ? [] : [{ name: 'consentUpload', label: 'Signed consent', message: 'Either photograph the signed paper form, or sign it on screen in the Consent Form section. The holding area will not accept the patient without one of them.' }]),
+            ...(consentSatisfiesBooking({
+              hasUploadedFile: !!consentFile,
+              signedElectronically: isConsentSigned(consentForm),
+              declaredOnPaper: consentOnPaper,
+            })
+              ? []
+              : [{
+                name: 'consentOnPaper',
+                label: 'Signed consent',
+                message: consentGap
+                  // Half-signed: name the empty box rather than the whole item.
+                  ? `The consent form is started but still needs ${consentGap}. Scroll to the signature and take it, or tick that the signed paper is in the folder.`
+                  : 'Photograph the signed paper form, sign it on screen, or tick that the signed paper is already in the patient’s folder.',
+              }]),
           ],
           fixes: [
             { kind: 'field', label: 'Take me to the first one', field: !selectedPatientId ? 'patientSearch' : (!String(fd.get('procedureName') ?? '').trim() ? 'procedureName' : 'scheduledDate') },
@@ -2082,11 +2146,15 @@ ${pretty} — ${days} days from today.
         message: 'Name at least one, or tick \u201cThis unit has no registrar\u201d.',
       });
     }
-    if (named('HOUSE_OFFICER') === 0) {
+    if (named('HOUSE_OFFICER') === 0 && !noUnitHouseOfficer) {
       teamGaps.push({
-        field: 'houseOfficers',
+        // Named to match the block below, so the dialog can reach it. It was
+        // 'houseOfficers', which is on no element in this form, so the one
+        // gap with no vacancy declaration was also the one the dialog could
+        // not take anybody to.
+        field: 'noUnitHouseOfficer',
         label: 'House officer',
-        message: 'Name at least one house officer for this case.',
+        message: 'Name at least one, or tick \u201cThis unit has no house officer\u201d.',
       });
     }
 
@@ -2107,7 +2175,19 @@ ${pretty} — ${days} days from today.
           + 'differently.',
         fields: teamGaps.map((g) => ({ name: g.field, label: g.label, message: g.message })),
         fixes: [
-          { kind: 'field', label: 'Take me to the surgical team', field: 'noUnitSeniorRegistrar' },
+          // THE FIRST ACTUAL GAP, not always the senior registrar.
+          //
+          // This was hard-wired to noUnitSeniorRegistrar whatever was missing,
+          // which produced exactly the complaint that came back from the
+          // units: tick "this unit has no senior registrar", press Book, be
+          // refused, and be sent back to the senior registrar box. The refusal
+          // was about the registrar or the house officer and the button
+          // disagreed with it.
+          {
+            kind: 'field',
+            label: `Take me to the ${teamGaps[0].label.toLowerCase()}`,
+            field: teamGaps[0].field,
+          },
           { kind: 'close', label: 'Close' },
         ],
       });
@@ -2201,6 +2281,7 @@ ${pretty} — ${days} days from today.
       otherCurrentMedications: otherMedications.trim() || null,
       noUnitRegistrar,
       noUnitSeniorRegistrar,
+      noUnitHouseOfficer,
       // A joint case, and the other units on it. Only rows carrying BOTH a
       // unit and a surgeon are sent: a half-filled row is a booking somebody
       // has not finished, not an invitation, and the form says so on screen
@@ -2288,6 +2369,10 @@ ${pretty} — ${days} days from today.
       consentFile: consentFile
         ? { name: consentFile.name, mimeType: consentFile.mimeType, base64: consentFile.base64 }
         : undefined,
+      // The declaration, where one was made. WHO made it is taken from the
+      // session on the server and never from here: a client-supplied name is
+      // not an attribution, and this is an undertaking somebody answers for.
+      consentOnPaperDeclared: consentOnPaper,
     };
 
     try {
@@ -4360,7 +4445,11 @@ ${pretty} — ${days} days from today.
             </div>
 
             {/* House Officers */}
-            <div>
+            {/* Identified, so the refusal dialog can take somebody here.
+                The house-officer gap named a field that is on no element
+                in this form, so the one requirement with no vacancy
+                declaration was also the one nobody could be sent to. */}
+            <div id="houseOfficerList">
               <div className="flex items-center justify-between mb-2">
                 <label className="label mb-0">
                   House Officers <span className="text-red-600">*</span>
@@ -4392,6 +4481,28 @@ ${pretty} — ${days} days from today.
                   )}
                 </div>
               )}
+              {/* THE THIRD VACANT POST, in the same words as the other two.
+
+                  House officers were required on every case with no way to
+                  say the post was empty, so a unit without one could not book
+                  at all — and the refusal's button went to the senior
+                  registrar's box whichever post was actually missing, which
+                  is what came back from the units as "even when I clicked SR
+                  not in the unit, it still rejects it". */}
+              <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-lg bg-gray-50 px-3 py-2 text-sm ring-1 ring-gray-200">
+                <input
+                  type="checkbox"
+                  name="noUnitHouseOfficer"
+                  id="noUnitHouseOfficer"
+                  checked={noUnitHouseOfficer}
+                  onChange={(e) => setNoUnitHouseOfficer(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                />
+                <span>
+                  <span className="block font-medium text-gray-800">This unit has no house officer</span>
+                  <span className="block text-xs text-gray-500">Tick only if the post is genuinely vacant. It is shown on the unit card, so nobody goes looking for one.</span>
+                </span>
+              </label>
             </div>
           </div>
         </div>
@@ -4701,10 +4812,52 @@ ${pretty} — ${days} days from today.
             </p>
           )}
 
+          {/* THE THIRD ROUTE. The form is signed, on paper, in the folder on
+              the ward — which is how most consent in this hospital actually
+              exists. The two routes above both require the folder and a
+              camera to be in the same room as the person booking, and when
+              they are not, refusing the booking does not produce a
+              photograph. It produces a case theatre never hears about.
+
+              A DECLARATION, NOT A DOCUMENT, and it says so in those words.
+              It buys one thing: the case goes on the list. The holding area
+              still wants the form, and the nurse opens the folder at the
+              pre-operative visit — which is what makes this safe to offer
+              and what is said here before it is ticked, not afterwards. */}
           {!consentFile && !consentCompressing && !isConsentSigned(consentForm) && (
+            <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3">
+              <label className="flex cursor-pointer items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  name="consentOnPaper"
+                  id="consentOnPaper"
+                  checked={consentOnPaper}
+                  onChange={(e) => setConsentOnPaper(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                />
+                <span>
+                  <span className="block text-sm font-semibold text-amber-900">
+                    {PAPER_DECLARATION_LABEL}
+                  </span>
+                  <span className="mt-1 block text-xs text-amber-800">
+                    {PAPER_DECLARATION_DETAIL}
+                  </span>
+                </span>
+              </label>
+            </div>
+          )}
+
+          {consentOnPaper && !consentFile && !isConsentSigned(consentForm) && (
+            <p className="mt-2 rounded-md bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900">
+              Declared. The case can go on the list. Photograph the form when you next have the
+              folder — until then this is outstanding against your name.
+            </p>
+          )}
+
+          {!consentFile && !consentCompressing && !isConsentSigned(consentForm) && !consentOnPaper && (
             <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
-              Required. The case cannot be booked until the consent is either photographed or
-              signed on screen.
+              Required. Photograph the signed form, sign it on screen, or tick the declaration
+              above if the signed paper is already in the patient&rsquo;s folder.
             </p>
           )}
 

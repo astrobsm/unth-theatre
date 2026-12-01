@@ -232,6 +232,7 @@ const surgerySchema = z.object({
   /// two differently.
   noUnitRegistrar: z.boolean().optional(),
   noUnitSeniorRegistrar: z.boolean().optional(),
+  noUnitHouseOfficer: z.boolean().optional(),
 
   // ── Pre-pack plan: surgical consumables to be packed the night before ──
   consumableRequests: z.array(z.object({
@@ -282,6 +283,22 @@ const surgerySchema = z.object({
   /// the duplicate check is on by default and has to be opted out of
   /// deliberately rather than opted into.
   allowDuplicate: z.boolean().optional(),
+  /**
+   * "I have taken it; the signed form is in the folder."
+   *
+   * The third route to consent, and the commonest way consent really
+   * exists here. A DECLARATION, not a document: it lets the case onto a
+   * list and nothing else. The holding area still wants the form, and
+   * checkPreopRequirements below is deliberately NOT told about this --
+   * consent stays outstanding on the case until a document or a nurse
+   * discharges it, which is the whole safety of the arrangement.
+   *
+   * WHO declared it is taken from the session, never from here. The three
+   * attribution columns are absent from this schema on purpose: a
+   * client-supplied name is not an attribution, and this is an
+   * undertaking somebody is answerable for.
+   */
+  consentOnPaperDeclared: z.boolean().optional(),
   consentFile: z.object({
     name: z.string().min(1),
     mimeType: z.string().min(1),
@@ -648,6 +665,7 @@ export async function POST(request: NextRequest) {
       drugDressingRequests,
       consentFile,
       consentForm,
+      consentOnPaperDeclared,
       hbSampleAt,
       deferOutstanding: _deferOutstanding,
       allowDuplicate: _allowDuplicate,
@@ -1178,6 +1196,19 @@ export async function POST(request: NextRequest) {
                 : consentFile.base64,
               consentUploadedAt: new Date(),
               consentUploadedById: (session.user as any).id,
+            }
+          : {}),
+        // The paper declaration, and WHO made it -- from the session, never
+        // from the body. It is recorded even where a file or a signature
+        // also arrived: what somebody undertook is a fact about that
+        // moment, and a document turning up as well does not unmake it.
+        ...(consentOnPaperDeclared
+          ? {
+              consentOnPaperDeclared: true,
+              consentPaperDeclaredById: (session.user as { id?: string }).id ?? null,
+              consentPaperDeclaredByName:
+                (session.user as { name?: string | null }).name ?? 'Not recorded',
+              consentPaperDeclaredAt: new Date(),
             }
           : {}),
         // Electronic UNTH consent form captured & signed at booking. Stored as

@@ -21,12 +21,14 @@ interface UnitTeam {
   surgeons: Array<{ name: string; phone: string | null; role: string }>;
   /**
    * The unit declared, on the booking, that it has no registrar / no senior
-   * registrar. Kept apart from an empty list because "nobody was named" and
-   * "there is nobody" are different facts, and a card that shows them the
-   * same way sends somebody looking for a person who does not exist.
+   * registrar / no house officer. Kept apart from an empty list because
+   * "nobody was named" and "there is nobody" are different facts, and a card
+   * that shows them the same way sends somebody looking for a person who does
+   * not exist.
    */
   noRegistrar: boolean;
   noSeniorRegistrar: boolean;
+  noHouseOfficer: boolean;
   anaesthetists: {
     consultant: Contact;
     seniorRegistrar: Contact;
@@ -251,6 +253,7 @@ export async function GET(req: NextRequest) {
         supervisingConsultantName: true,
         noUnitRegistrar: true,
         noUnitSeniorRegistrar: true,
+        noUnitHouseOfficer: true,
       },
     });
 
@@ -379,10 +382,12 @@ export async function GET(req: NextRequest) {
     // and the card should show the registrar rather than hide them.
     const declaredNoRegistrar = new Map<string, boolean>();
     const declaredNoSenior = new Map<string, boolean>();
+    const declaredNoHouseOfficer = new Map<string, boolean>();
     for (const unit of unitNames) {
       const cases = dayCases.filter((c) => c.unit === unit);
       declaredNoRegistrar.set(unit, cases.length > 0 && cases.every((c) => c.noUnitRegistrar));
       declaredNoSenior.set(unit, cases.length > 0 && cases.every((c) => c.noUnitSeniorRegistrar));
+      declaredNoHouseOfficer.set(unit, cases.length > 0 && cases.every((c) => c.noUnitHouseOfficer));
     }
 
     for (const unit of unitNames) {
@@ -415,6 +420,7 @@ export async function GET(req: NextRequest) {
         surgeons: surgeonsByUnit.get(unit) ?? [],
         noRegistrar: declaredNoRegistrar.get(unit) ?? false,
         noSeniorRegistrar: declaredNoSenior.get(unit) ?? false,
+        noHouseOfficer: declaredNoHouseOfficer.get(unit) ?? false,
         anaesthetists: {
           consultant:
             contact(alloc?.anaesthetistConsultant) ??

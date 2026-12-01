@@ -5,6 +5,7 @@ import prisma from '@/lib/prisma';
 import { patientIdentifier } from '@/lib/patients/patientNumber';
 import { PreOpVisitStatus } from '@prisma/client';
 import { clearanceFor } from '@/lib/preopVisitClearance';
+import { recordConsentDeclarationBreach } from '@/lib/consent/recordBreach.server';
 
 export const dynamic = 'force-dynamic';
 
@@ -210,6 +211,23 @@ export async function POST(request: NextRequest) {
       },
     });
 
+    // ── THE FOLDER WAS OPENED, AND THE DECLARATION CHECKED ──────────────
+    //
+    // A surgeon may put a case on a list by declaring that the signed
+    // consent form is in the patient's folder. This is the look that makes
+    // that safe to allow. It is silent in the ordinary case -- the form is
+    // there, nothing is written, nobody is told -- and it NEVER fails this
+    // request: the nurse's assessment is the clinical record and is already
+    // saved above. See lib/consent/paperDeclaration.ts.
+    await recordConsentDeclarationBreach({
+      surgeryId,
+      consentStatus: body.consentStatus,
+      preopVisitId: visit.id,
+      foundById: session.user.id,
+      foundByName: session.user.name ?? null,
+      foundNotes: body.consentNotes ?? null,
+    });
+
     return NextResponse.json(visit, { status: 201 });
   } catch (error) {
     console.error('Pre-operative visit POST error:', error);
@@ -240,6 +258,19 @@ export async function PUT(request: NextRequest) {
     const visit = await prisma.preOperativeVisit.update({
       where: { id: visitId },
       data: updateData,
+    });
+
+    // A visit CORRECTED to NOT_OBTAINED is the same finding arriving late,
+    // and a nurse who ticks the wrong row and fixes it must count. The one
+    // row per case is enforced on the other side, so a visit edited twice
+    // cannot make somebody answerable twice.
+    await recordConsentDeclarationBreach({
+      surgeryId: visit.surgeryId,
+      consentStatus: visit.consentStatus,
+      preopVisitId: visit.id,
+      foundById: session.user.id,
+      foundByName: session.user.name ?? null,
+      foundNotes: visit.consentNotes ?? null,
     });
 
     return NextResponse.json(visit);

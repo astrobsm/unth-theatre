@@ -2,80 +2,18 @@
 
 import { Plus, Trash2 } from 'lucide-react';
 import SignaturePad from '@/components/SignaturePad';
+import { type ConsentForm } from '@/lib/consent/form';
 
-// Shared UNTH "Consent Form for Procedure / Surgery Treatment, Anaesthesia,
-// High Risk Consent" captured inline on the surgery booking forms (elective and
-// emergency). The same shape is stored on Surgery.consentFormData so every part
-// of the app that needs the consent can read it.
-export interface ConsentForm {
-  procedureText: string;
-  patientName: string;
-  surgeonName: string;
-  highRiskReasons: string[];
-  possibleComplications: string[];
-
-  patientSignature: string | null;
-  patientDate: string;
-  witnessName: string;
-  witnessSignature: string | null;
-  witnessDate: string;
-  doctorName: string;
-  doctorSignature: string | null;
-  doctorDate: string;
-
-  useRepresentative: boolean;
-  patientUnableReason: string;
-  representativeName: string;
-  representativeSignature: string | null;
-  representativeDate: string;
-  repWitnessName: string;
-  repWitnessSignature: string | null;
-  repWitnessDate: string;
-  repDoctorName: string;
-  repDoctorSignature: string | null;
-  repDoctorDate: string;
-}
-
-const today = () => new Date().toISOString().slice(0, 10);
-
-export function emptyConsentForm(): ConsentForm {
-  return {
-    procedureText: '',
-    patientName: '',
-    surgeonName: '',
-    highRiskReasons: [''],
-    possibleComplications: [''],
-    patientSignature: null,
-    patientDate: today(),
-    witnessName: '',
-    witnessSignature: null,
-    witnessDate: today(),
-    doctorName: '',
-    doctorSignature: null,
-    doctorDate: today(),
-    useRepresentative: false,
-    patientUnableReason: '',
-    representativeName: '',
-    representativeSignature: null,
-    representativeDate: today(),
-    repWitnessName: '',
-    repWitnessSignature: null,
-    repWitnessDate: today(),
-    repDoctorName: '',
-    repDoctorSignature: null,
-    repDoctorDate: today(),
-  };
-}
-
-// True once the consent has at least the primary signature (patient or, when the
-// patient is unable, the representative) plus a doctor signature.
-export function isConsentSigned(f: ConsentForm | null | undefined): boolean {
-  if (!f) return false;
-  if (f.useRepresentative) {
-    return !!f.representativeSignature && !!f.repDoctorSignature;
-  }
-  return !!f.patientSignature && !!f.doctorSignature;
-}
+// The shape of the form, and what counts as signed, now live in a pure
+// module so they can be tested without rendering a component: see
+// src/lib/consent/form.ts. Re-exported here because this is where the rest
+// of the application has always imported them from.
+export {
+  emptyConsentForm,
+  isConsentSigned,
+  consentSignatureGap,
+  type ConsentForm,
+} from '@/lib/consent/form';
 
 interface Props {
   value: ConsentForm;

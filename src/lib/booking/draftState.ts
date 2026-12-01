@@ -77,6 +77,7 @@ export interface BookingDraft {
   participatingUnits?: unknown;
   noUnitRegistrar?: boolean;
   noUnitSeniorRegistrar?: boolean;
+  noUnitHouseOfficer?: boolean;
 
   // Consumables and drugs
   specialNeeds?: unknown;
@@ -89,6 +90,15 @@ export interface BookingDraft {
   // retyping.
   consentFile?: { name: string; mimeType: string; base64: string; size: number } | null;
   consentForm?: unknown;
+  /**
+   * "The signed paper is in the folder."
+   *
+   * Carried in the draft so a booking resumed on a different device does not
+   * silently lose it — but restored strictly, never through pick(): an
+   * undertaking about a patient is made by whoever is booking, and a draft
+   * written before this field existed must not supply one on their behalf.
+   */
+  consentOnPaper?: boolean;
 
   preopOverrideReason?: string;
 

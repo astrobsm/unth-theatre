@@ -81,13 +81,21 @@ describe('either route satisfies the consent requirement', () => {
   // electronically signed consent as consent everywhere else: the holding
   // area, the pre-operative assessment, the case record.
   it('accepts a consent signed on screen, not only a photograph', () => {
-    expect(page).toMatch(/!consentFile && !isConsentSigned\(consentForm\)/);
+    // Now asked of one shared rule rather than of a condition written out
+    // here: two opinions about what counts as consent is how the form came
+    // to be stricter than the policy the codebase had settled on. See
+    // lib/consent/paperDeclaration.ts.
+    expect(page).toContain('consentSatisfiesBooking({');
+    expect(page).toMatch(/signedElectronically: isConsentSigned\(consentForm\)/);
   });
 
   it('says so in the blocking dialog', () => {
-    const at = page.indexOf("name: 'consentUpload'");
+    const at = page.indexOf("label: 'Signed consent'");
     expect(at).toBeGreaterThan(-1);
-    expect(page.slice(at, at + 400)).toMatch(/sign it on screen/i);
+    // All three routes, in the one place somebody reads when they are stuck.
+    const entry = page.slice(at, at + 600);
+    expect(entry).toMatch(/sign it on screen/i);
+    expect(entry).toMatch(/folder/i);
   });
 
   it('offers the on-screen route beside the upload, not three sections below', () => {

@@ -1527,6 +1527,14 @@ model Surgery {
   /// exists” — which are different facts and are shown differently.
   noUnitRegistrar       Boolean @default(false)
   noUnitSeniorRegistrar Boolean @default(false)
+  /// "This unit has no house officer."
+  ///
+  /// The third post, added for the same reason as the two above and a release
+  /// later. House officers were REQUIRED at booking with no way to say the
+  /// post was vacant, so a unit without one could not book a case at all --
+  /// and the refusal naming three posts, with a button that went to the first,
+  /// is what the units reported as "it still rejects it".
+  noUnitHouseOfficer    Boolean @default(false)
 
   // Relations
   patient               Patient                     @relation(fields: [patientId], references: [id])
@@ -1610,6 +1618,31 @@ model Surgery {
   consentFormData             String?   @db.Text
   consentSignedElectronically Boolean   @default(false)
   consentCompletedAt          DateTime?
+
+  /// ── "I have taken it; the signed form is in the folder" ──────────────────
+  ///
+  /// The third way consent genuinely exists in this hospital, and the
+  /// commonest: signed on the ward, on paper, living in the patient's folder.
+  /// The booking form recognised only a photograph or an on-screen signature,
+  /// so a surgeon who had properly consented a patient an hour earlier could
+  /// not put the case on a list without going back to the ward for the folder
+  /// and a camera. What that produced was not better consent. It was cases
+  /// theatre never heard about.
+  ///
+  /// So it is a DECLARATION, not a document — and it is treated as one. It
+  /// lets the case onto the list and nothing more: the holding area still
+  /// wants the paper, and the nurse's pre-operative visit opens the folder and
+  /// says whether it is there. Where she finds nothing, the declaration is
+  /// contradicted by somebody who looked, and that is recorded against the
+  /// name below and answered for. See lib/consent/paperDeclaration.ts.
+  ///
+  /// WHO declared it is taken from the session and never from the request
+  /// body, for the same reason the deferral below is: a client-supplied name
+  /// is not an attribution.
+  consentOnPaperDeclared     Boolean   @default(false)
+  consentPaperDeclaredById   String?
+  consentPaperDeclaredByName String?
+  consentPaperDeclaredAt     DateTime?
 
   // ── Deferred pre-operative requirements (emergencies only) ────────────────
   // Consent and pre-op labs are mandatory. An ELECTIVE case cannot be booked
@@ -6716,6 +6749,76 @@ model LateBookingOffence {
   @@index([unit])
   @@index([createdAt])
   @@map("late_booking_offences")
+}
+
+/// A paper-consent declaration that the folder did not bear out.
+///
+/// The booking form lets a surgeon say "I have taken this patient's consent
+/// and the signed form is in the folder" and put the case on a list on the
+/// strength of it. That is a reasonable thing to let somebody do, and it is
+/// only reasonable because it is checked: the nurse's pre-operative visit
+/// opens the folder the day before.
+///
+/// This row is what she found when the two disagree. It is written only where
+/// a declaration was made, no consent has reached the case by any other route
+/// since, and a named nurse has recorded NOT_OBTAINED against that case —
+/// three facts, not an inference.
+///
+/// REFUSED DOES NOT COME HERE. A patient who signed and then changed their
+/// mind had consent when it was declared, and withdrawing it is their right,
+/// not somebody's false declaration. Treating the two the same would teach
+/// nurses not to record a refusal.
+///
+/// ONE ROW PER CASE, like LateBookingOffence and for the same reason: a second
+/// visit that finds the same empty folder is the same failure being looked at
+/// twice, and a person must not be answerable twice for it.
+model ConsentDeclarationBreach {
+  id        String @id @default(uuid())
+  surgeryId String @unique
+
+  /// Who declared, as recorded on the case at booking. Nullable because a
+  /// declaration can exist with no account behind it, and that is itself
+  /// worth reporting rather than discarding.
+  declaredById   String?
+  declaredByName String
+  declaredAt     DateTime?
+
+  /// The nurse who opened the folder, and when. This is the whole evidence:
+  /// an identified person, against a specific case, at a stated time.
+  preopVisitId String?
+  foundById    String?
+  foundByName  String
+  foundAt      DateTime @default(now())
+  /// What she recorded. NOT_OBTAINED today; stored rather than assumed so the
+  /// row still reads correctly if the enum ever grows.
+  foundStatus  String
+  /// Her own words, where she wrote any. Often the most useful line here.
+  foundNotes   String?
+
+  /// Enough of the case to read this row without joining to a surgery that
+  /// may since have been cancelled, moved or corrected.
+  patientLabel  String
+  procedureName String
+  unit          String
+  scheduledDate DateTime?
+
+  /// Set when this raised a formal query.
+  disciplinaryQueryId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// Sync metadata, maintained by the capture trigger in the sync migration.
+  /// Declared here ONLY so `prisma migrate diff` does not read these columns
+  /// as drift. Application code must never write them.
+  syncVersion Int     @default(0) @map("sync_version")
+  syncOrigin  String? @map("sync_origin")
+  syncHlc     String? @map("sync_hlc")
+
+  @@index([declaredById])
+  @@index([unit])
+  @@index([createdAt])
+  @@map("consent_declaration_breaches")
 }
 
 model DisciplinaryQuery {
