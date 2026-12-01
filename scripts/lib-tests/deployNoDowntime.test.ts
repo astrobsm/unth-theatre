@@ -81,3 +81,24 @@ describe('the app is not stopped before the build', () => {
     expect(body).toContain('pm2 restart orm');
   });
 });
+
+describe('a deploy does not dirty the tree it will pull into next time', () => {
+  it('tsconfig declares the staging types path, so next build has nothing to add', () => {
+    // next build REWRITES tsconfig.json to add ${distDir}/types. With the
+    // deploy building into .next-build, every deploy left tsconfig modified
+    // on the server — and deploy.sh correctly refuses to pull over changes
+    // that exist only on that box, so the deploy AFTER each deploy failed.
+    // Declared up front, Next finds nothing to change.
+    const ts = read('tsconfig.json');
+    expect(ts).toContain('.next-build/types/**/*.ts');
+    expect(ts).toContain('.next/types/**/*.ts');
+  });
+
+  it('the staging and previous trees are not committed', () => {
+    // Build output. They turned up as untracked clutter on the server the
+    // first time the rotation ran.
+    const ignore = read('.gitignore');
+    expect(ignore).toContain('/.next-build/');
+    expect(ignore).toContain('/.next-prev/');
+  });
+});

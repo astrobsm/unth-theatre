@@ -8,6 +8,11 @@
 
 # next.js
 /.next/
+# The deploy builds into .next-build and rotates the previous tree through
+# .next-prev, so the live .next is never rewritten underneath a running
+# server. Both are build output; see scripts/local-server/deploy.sh.
+/.next-build/
+/.next-prev/
 /out/
 
 # production
