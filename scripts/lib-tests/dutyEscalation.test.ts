@@ -12,6 +12,9 @@ import {
   ATTRIBUTION_NOTE,
   UNSIGNED_NOTE,
 } from '../../src/lib/dutyEscalation/report';
+import {
+  ESCALATION_RECIPIENT_ROLES, ESCALATION_ROLES, MAX_RANGE_DAYS, rangeDays,
+} from '../../src/lib/dutyEscalation/access';
 import { MODULES } from '../../src/lib/modules';
 import type { DutyEvent } from '../../src/lib/dutyPerformance/types';
 
@@ -219,7 +222,10 @@ describe('the notice to the two offices', () => {
   const send = () => codeOf('src/app/api/duty-escalation/send/route.ts');
 
   it('goes to the CMD and the CMAC', () => {
-    expect(send()).toContain("'CHIEF_MEDICAL_DIRECTOR', 'CMAC', 'DC_MAC'");
+    // The list lives in the lib, because a route module may only export the
+    // fields Next recognises -- see the guard at the end of this file.
+    expect(ESCALATION_RECIPIENT_ROLES).toEqual(['CHIEF_MEDICAL_DIRECTOR', 'CMAC', 'DC_MAC']);
+    expect(send()).toContain('ESCALATION_RECIPIENT_ROLES');
   });
 
   it('does not put the sender in the message', () => {
@@ -295,5 +301,75 @@ describe('it reads the same records as the duty board', () => {
     const route = codeOf('src/app/api/duty-escalation/route.ts');
     expect(route).toContain('MAX_RANGE_DAYS');
     expect(read('src/app/api/duty-escalation/route.ts')).toContain('capped at');
+    // Half a year, inclusive, and the arithmetic counts both ends.
+    expect(MAX_RANGE_DAYS).toBe(185);
+    expect(rangeDays('2026-11-01', '2026-11-01')).toBe(1);
+    expect(rangeDays('2026-11-01', '2026-11-30')).toBe(30);
+  });
+
+  it('both routes gate on the same role list', () => {
+    expect(ESCALATION_ROLES).toContain('THEATRE_MANAGER');
+    expect(ESCALATION_ROLES).not.toContain('SURGEON');
+    for (const f of ['src/app/api/duty-escalation/route.ts',
+      'src/app/api/duty-escalation/send/route.ts']) {
+      expect(codeOf(f), f).toContain('ESCALATION_ROLES');
+    }
+  });
+});
+
+/**
+ * A ROUTE MODULE MAY ONLY EXPORT WHAT NEXT RECOGNISES.
+ *
+ * Exporting a shared constant from a route fails `next build` with
+ * "is not a valid Route export field" — and fails nothing else. tsc --noEmit
+ * accepts it, every test passes, and the first thing that notices is the
+ * theatre server, after the commit is already pushed.
+ *
+ * It happened to this module: ESCALATION_ROLES was exported from the report
+ * route so the send route could import it. The build caught it; the previous
+ * build kept serving, which is the only reason it cost a deploy rather than a
+ * list.
+ *
+ * So this walks EVERY route in the application, not just this one.
+ */
+describe('no route exports anything Next will refuse', () => {
+  const ALLOWED = new Set([
+    'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS',
+    'dynamic', 'dynamicParams', 'revalidate', 'fetchCache', 'runtime',
+    'preferredRegion', 'maxDuration', 'generateStaticParams', 'metadata',
+    'generateMetadata', 'config', 'default',
+  ]);
+
+  const walk = (dir: string): string[] => {
+    const { readdirSync } = require('fs') as typeof import('fs');
+    return readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory()
+      ? walk(join(dir, d.name))
+      : (d.name === 'route.ts' || d.name === 'route.tsx' ? [join(dir, d.name)] : [])));
+  };
+
+  it('finds the routes at all', () => {
+    expect(walk(join(ROOT, 'src/app/api')).length).toBeGreaterThan(50);
+  });
+
+  it('exports only fields Next accepts', () => {
+    const offenders: string[] = [];
+    for (const file of walk(join(ROOT, 'src/app/api'))) {
+      const src = readFileSync(file, 'utf8');
+      const rel = file.slice(ROOT.length + 1).replace(/\\/g, '/');
+      for (const m of src.matchAll(
+        /^export\s+(?:async\s+)?(?:const|let|var|function|class)\s+([A-Za-z0-9_$]+)/gm,
+      )) {
+        if (!ALLOWED.has(m[1])) offenders.push(`${rel} exports ${m[1]}`);
+      }
+      // `export type` and `export interface` are erased before the build sees
+      // them, and `export { x }` re-exports are rare enough to name here if
+      // they ever appear.
+      for (const m of src.matchAll(/^export\s*\{([^}]*)\}/gm)) {
+        for (const name of m[1].split(',').map((x) => x.trim().split(/\s+as\s+/).pop()!.trim())) {
+          if (name && !ALLOWED.has(name)) offenders.push(`${rel} re-exports ${name}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });

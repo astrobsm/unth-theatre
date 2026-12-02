@@ -26,43 +26,15 @@ import {
   ATTRIBUTION_NOTE,
   UNSIGNED_NOTE,
 } from '@/lib/dutyEscalation/report';
+// In a lib, not here: a route module may only export the fields Next
+// recognises, and an extra one fails `next build` while passing tsc and
+// the whole suite. See lib/dutyEscalation/access.ts.
+import {
+  ESCALATION_ROLES, MAX_RANGE_DAYS, isDay, rangeDays, watMonthAgo, watToday,
+} from '@/lib/dutyEscalation/access';
 
 export const dynamic = 'force-dynamic';
 
-export const ESCALATION_ROLES = [
-  'ADMIN',
-  'SYSTEM_ADMINISTRATOR',
-  'THEATRE_MANAGER',
-  'THEATRE_CHAIRMAN',
-  'CHIEF_MEDICAL_DIRECTOR',
-  'CMAC',
-  'DC_MAC',
-  'HEAD_OF_SURGERY',
-  'HEAD_OF_OBSTETRICS_GYNAECOLOGY',
-  'HEAD_OF_ANAESTHESIA',
-] as const;
-
-const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
-
-/** Today in WAT — the theatre's day, not the server's. */
-const watToday = () => new Date(Date.now() + 60 * 60_000).toISOString().slice(0, 10);
-
-/** The same day last month, for the default range. */
-const watMonthAgo = () => {
-  const d = new Date(Date.now() + 60 * 60_000);
-  d.setUTCMonth(d.getUTCMonth() - 1);
-  return d.toISOString().slice(0, 10);
-};
-
-/**
- * How far back this will look in one request.
- *
- * Ten collectors over a year is a long query on a hospital connection, and a
- * report nobody can load is a report nobody reads. Said out loud rather than
- * silently truncated: a range that is quietly shortened produces a figure
- * that is quietly wrong.
- */
-export const MAX_RANGE_DAYS = 185;
 
 export async function GET(request: NextRequest) {
   const { error } = await requireRole(ESCALATION_ROLES as never);
@@ -85,9 +57,7 @@ export async function GET(request: NextRequest) {
         { status: 400 },
       );
     }
-    const days = Math.round(
-      (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000,
-    ) + 1;
+    const days = rangeDays(from, to);
     if (days > MAX_RANGE_DAYS) {
       return NextResponse.json(
         {

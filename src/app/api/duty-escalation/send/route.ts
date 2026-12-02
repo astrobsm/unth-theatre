@@ -29,14 +29,9 @@ import type { DutyEvent, DutyKey } from '@/lib/dutyPerformance/types';
 import {
   ESCALATION_DUTIES, buildEscalationReport, headline, rangeLabel,
 } from '@/lib/dutyEscalation/report';
-import { ESCALATION_ROLES } from '../route';
+import { ESCALATION_RECIPIENT_ROLES, ESCALATION_ROLES, isDay } from '@/lib/dutyEscalation/access';
 
 export const dynamic = 'force-dynamic';
-
-/** Who this is addressed to. The two offices that can act across departments. */
-export const ESCALATION_RECIPIENT_ROLES = ['CHIEF_MEDICAL_DIRECTOR', 'CMAC', 'DC_MAC'];
-
-const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 
 export async function POST(request: NextRequest) {
   const { error, session } = await requireRole(ESCALATION_ROLES as never);
