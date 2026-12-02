@@ -75,11 +75,23 @@ export default function DutyEscalationPage() {
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState('');
   const [confirmSend, setConfirmSend] = useState(false);
+  /** The operation days the rows actually carry, from the server. */
+  const [caseDays, setCaseDays] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     setNote('');
+    // CLEARED BEFORE THE REQUEST, not after it.
+    //
+    // The previous range's table used to stay on screen while the new one
+    // was being fetched, so a slow connection showed one period's cases
+    // under another period's dates. That is how this report came to be
+    // doubted, and a reporting screen that cannot be trusted is worse
+    // than no reporting screen.
+    setReport(null);
+    setCaseDays([]);
+    setConfirmSend(false);
     try {
       const res = await fetch(`/api/duty-escalation?from=${from}&to=${to}`, { cache: 'no-store' });
       const d = await res.json();
@@ -89,6 +101,7 @@ export default function DutyEscalationPage() {
         return;
       }
       setReport(d.report);
+      setCaseDays(d.caseDays ?? []);
       setPeriod(d.periodLabel ?? '');
       setHead(d.headline ?? '');
       setAttributionNote(d.attributionNote ?? '');
@@ -204,6 +217,12 @@ export default function DutyEscalationPage() {
         <>
           <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-900">
             {head}
+          </p>
+          <p className="mt-1 text-xs text-gray-500">
+            Showing cases scheduled {period}.{' '}
+            {caseDays.length > 0
+              ? `Operation dates in this report: ${caseDays.join(', ')}.`
+              : 'No cases fell due in this period.'}
           </p>
 
           {/* What each duty owed, and what it did not do. */}

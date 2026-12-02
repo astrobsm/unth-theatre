@@ -80,10 +80,24 @@ export async function GET(request: NextRequest) {
 
     const report = buildEscalationReport(from, to, eventsByDuty);
 
+    // THE REPORT SHOWS ITS OWN BOUNDARIES.
+    //
+    // It was doubted on 2 December -- a table left on screen from an
+    // earlier range was read as this one's answer, and there was no way
+    // to tell from the page which days were actually in it. A report that
+    // cannot be checked gets argued with instead of acted on.
+    const caseDays = Array.from(new Set(
+      report.sections.flatMap((s) => s.rows.map((r) => r.caseDay).filter(Boolean)),
+    )).sort() as string[];
+
     return NextResponse.json({
       report,
       periodLabel: rangeLabel(from, to),
       headline: headline(report),
+      /** The operation days the rows actually carry. */
+      caseDays,
+      /** What was asked for, echoed so a stale table cannot pass for it. */
+      asked: { from, to },
       attributionNote: ATTRIBUTION_NOTE,
       unsignedNote: UNSIGNED_NOTE,
     }, { headers: { 'Cache-Control': 'no-store' } });

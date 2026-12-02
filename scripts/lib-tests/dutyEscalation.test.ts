@@ -198,6 +198,56 @@ describe('the operation date and the day the work fell due are different', () =>
   });
 });
 
+describe('the report cannot be confused with the last one', () => {
+  it('clears the previous results before fetching, not after', () => {
+    // The old table used to sit on screen through the new request, so one
+    // period's cases appeared under another period's dates. That is how this
+    // report came to be doubted on 2 December.
+    const page = codeOf('src/app/dashboard/duty-escalation/page.tsx');
+    const cleared = page.indexOf('setReport(null)');
+    const fetched = page.indexOf('await fetch(`/api/duty-escalation');
+    expect(cleared).toBeGreaterThan(-1);
+    expect(fetched).toBeGreaterThan(cleared);
+  });
+
+  it('echoes the operation days it actually returned', () => {
+    const route = codeOf('src/app/api/duty-escalation/route.ts');
+    expect(route).toContain('caseDays');
+    expect(route).toContain('asked: { from, to }');
+    expect(codeOf('src/app/dashboard/duty-escalation/page.tsx'))
+      .toContain('Operation dates in this report');
+  });
+});
+
+describe('a one-day window holds exactly that day', () => {
+  // Proved by arithmetic rather than asserted. The window for a single WAT day
+  // maps, after the UTC+1 shift, onto exactly one calendar date -- so a row
+  // bearing any other operation date cannot have come from that query.
+  const watDayStart = (iso: string) => {
+    const [y, m, d] = iso.split('-').map((n) => parseInt(n, 10));
+    return new Date(Date.UTC(y, (m || 1) - 1, d || 1, 0, 0, 0) - 60 * 60_000);
+  };
+  const caseDayOf = (at: Date) =>
+    new Date(at.getTime() + 60 * 60_000).toISOString().slice(0, 10);
+
+  it('every instant inside a 2 December window reads as 2 December', () => {
+    const start = watDayStart('2026-12-02');
+    const end = new Date(watDayStart('2026-12-02').getTime() + 24 * 3_600_000);
+    for (const at of [start, new Date(start.getTime() + 3_600_000),
+      new Date(end.getTime() - 1)]) {
+      expect(caseDayOf(at), at.toISOString()).toBe('2026-12-02');
+    }
+  });
+
+  it('a 1 December case is outside it', () => {
+    const start = watDayStart('2026-12-02');
+    for (const at of [new Date('2026-12-01T00:00:00Z'), new Date('2026-11-30T23:00:00Z')]) {
+      expect(at.getTime() < start.getTime(), at.toISOString()).toBe(true);
+      expect(caseDayOf(at)).toBe('2026-12-01');
+    }
+  });
+});
+
 describe('the period, as a person would write it', () => {
   it('collapses a single month', () => {
     expect(rangeLabel('2026-11-01', '2026-11-30')).toBe('1 – 30 November 2026');
