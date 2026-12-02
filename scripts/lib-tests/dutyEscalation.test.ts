@@ -248,6 +248,36 @@ describe('a one-day window holds exactly that day', () => {
   });
 });
 
+describe('it opens on the question it is actually asked', () => {
+  const page = () => codeOf('src/app/dashboard/duty-escalation/page.tsx');
+
+  it("opens on TODAY'S list, not on a month", () => {
+    // "The cases booked for today that were not reviewed yesterday, as is the
+    // rule." Opening on a month meant the first thing anybody saw was a month
+    // of other dates, and the screen read as broken.
+    expect(page()).toContain("useState(params.get('from') || watToday())");
+  });
+
+  it('offers today, tomorrow and the week without typing a date', () => {
+    const p = page();
+    for (const label of ["'Today'", "'Tomorrow'", "'This week'", "'Last 30 days'"]) {
+      expect(p, label).toContain(label);
+    }
+  });
+
+  it('states the rule the reviews are judged against', () => {
+    // 9pm WAT the evening before, per reviewDeadline in
+    // lib/anaesthesia/reviewWatch.ts. A report that does not say the rule
+    // invites an argument about the rule instead of about the cases.
+    expect(page()).toContain('9pm the evening before');
+  });
+
+  it('the stated rule matches the one the watch enforces', () => {
+    const watch = read('src/lib/anaesthesia/reviewWatch.ts');
+    expect(watch).toContain('9pm WAT the evening before');
+  });
+});
+
 describe('the period, as a person would write it', () => {
   it('collapses a single month', () => {
     expect(rangeLabel('2026-11-01', '2026-11-30')).toBe('1 – 30 November 2026');

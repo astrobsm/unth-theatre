@@ -60,10 +60,26 @@ const watMonthAgo = () => {
   d.setUTCMonth(d.getUTCMonth() - 1);
   return d.toISOString().slice(0, 10);
 };
+const watTomorrow = () => {
+  const d = new Date(Date.now() + 60 * 60_000);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+};
+const watDaysAgo = (n: number) => {
+  const d = new Date(Date.now() + 60 * 60_000);
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
+};
 
 export default function DutyEscalationPage() {
   const params = useSearchParams();
-  const [from, setFrom] = useState(params.get('from') || watMonthAgo());
+  // OPENS ON TODAY'S LIST.
+  //
+  // "The cases booked for today that were not reviewed yesterday, as is
+  // the rule" is the question this screen is asked, and it was opening on
+  // a month instead -- so the first thing anybody saw was a month of other
+  // people's dates and the screen read as broken.
+  const [from, setFrom] = useState(params.get('from') || watToday());
   const [to, setTo] = useState(params.get('to') || watToday());
   const [report, setReport] = useState<Report | null>(null);
   const [period, setPeriod] = useState('');
@@ -172,7 +188,8 @@ export default function DutyEscalationPage() {
           <h1 className="text-2xl font-bold text-gray-900">Outstanding Duties</h1>
           <p className="text-sm text-gray-600">
             Cases never reviewed, drugs never packed, consumables never packed — and who
-            owed them. For the CMAC and the CMD.
+            owed them. A review is due by 9pm the evening before the operation; a pack,
+            by the time the list starts. For the CMAC and the CMD.
           </p>
         </div>
       </div>
@@ -200,6 +217,27 @@ export default function DutyEscalationPage() {
         >
           {loading ? 'Reading…' : 'Show'}
         </button>
+        <div className="flex flex-wrap gap-1.5">
+          {([
+            ['Today', watToday(), watToday()],
+            ['Tomorrow', watTomorrow(), watTomorrow()],
+            ['This week', watDaysAgo(6), watToday()],
+            ['Last 30 days', watMonthAgo(), watToday()],
+          ] as [string, string, string][]).map(([label, f, t]) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => { setFrom(f); setTo(t); }}
+              className={`rounded-full border px-3 py-1 text-xs ${
+                from === f && to === t
+                  ? 'border-blue-600 bg-blue-50 font-semibold text-blue-700'
+                  : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <p className="w-full text-xs text-gray-500">
           By the date of the OPERATION. A review or a pack is due the evening before,
           so the day somebody had to act is usually the day before the case — both
@@ -261,6 +299,12 @@ export default function DutyEscalationPage() {
                 <p className="text-sm font-semibold text-gray-900">
                   {s.label} — {s.outstanding} outstanding
                 </p>
+                {s.duty === 'PREOP_REVIEW' && (
+                  <p className="mt-0.5 text-xs text-gray-600">
+                    The rule is 9pm the evening before the operation. These were not
+                    reviewed by then, and have not been reviewed since.
+                  </p>
+                )}
                 {!s.attributable && (
                   <p className="mt-0.5 flex items-start gap-1.5 text-xs text-gray-600">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
