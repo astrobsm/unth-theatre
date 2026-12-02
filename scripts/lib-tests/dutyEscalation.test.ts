@@ -45,7 +45,11 @@ const ev = (over: Partial<DutyEvent> = {}): DutyEvent => ({
   label: 'A Patient · 123456 — Right hemicolectomy',
   dueAt: '2026-11-20T17:00:00.000Z',
   doneAt: null,
+  // The evening the work fell due, and the day of the operation. For a review
+  // or a pack these are DIFFERENT, and conflating them is what made the screen
+  // answer a request for one day with another day's dates.
   dutyDay: '2026-11-20',
+  caseDay: '2026-11-21',
   ...over,
 });
 
@@ -160,6 +164,37 @@ describe('the report as a whole', () => {
     const empty = buildEscalationReport('2026-11-01', '2026-11-30', {});
     expect(headline(empty)).toContain('Nothing outstanding');
     expect(empty.totalOutstanding).toBe(0);
+  });
+});
+
+describe('the operation date and the day the work fell due are different', () => {
+  it('carries both onto the row', () => {
+    // Reported on 2 December: a theatre asked for one day's outstanding work
+    // and was shown the previous day's dates, which reads as a broken filter.
+    // The period selects by OPERATION date; a review is due the evening
+    // before, so the duty day is usually the day before the case.
+    const [row] = outstandingRows('PREOP_REVIEW', [ev({ personName: 'Dr A' })]);
+    expect(row.caseDay).toBe('2026-11-21');
+    expect(row.dutyDay).toBe('2026-11-20');
+  });
+
+  it('shows the operation date first on the screen and in the document', () => {
+    const page = codeOf('src/app/dashboard/duty-escalation/page.tsx');
+    expect(page).toContain('Operation date');
+    expect(page).toContain('r.caseDay');
+    const pdf = codeOf('src/lib/dutyEscalation/pdf.ts');
+    expect(pdf).toContain("'Operation date'");
+    expect(pdf).toContain('dayOf(r.caseDay)');
+  });
+
+  it('says on the screen which date the period filters on', () => {
+    expect(read('src/app/dashboard/duty-escalation/page.tsx'))
+      .toContain('By the date of the OPERATION');
+  });
+
+  it('the collectors fill it in for all three duties', () => {
+    const collect = codeOf('src/lib/dutyPerformance/collect.ts');
+    expect(collect.split('caseDay:').length - 1).toBe(3);
   });
 });
 

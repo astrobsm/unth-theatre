@@ -180,6 +180,7 @@ async function collectPreopReview(from: string, to: string): Promise<DutyEvent[]
       dueAt: reviewDeadline(r.surgeryDate),
       doneAt: r.reviewedAt,
       dutyDay: dutyDayFor(r.surgeryDate, true),
+      caseDay: dutyDayFor(r.surgeryDate, false),
     });
   });
   return events;
@@ -241,6 +242,7 @@ async function collectPacking(
       dueAt: listStart(r.surgery.scheduledDate, r.surgery.scheduledTime),
       doneAt: r.packedAt,
       dutyDay: dutyDayFor(r.surgery.scheduledDate, true),
+      caseDay: dutyDayFor(r.surgery.scheduledDate, false),
     });
   });
 
@@ -310,6 +312,7 @@ async function collectPrescriptionPacking(from: string, to: string): Promise<Dut
     ),
     doneAt: r.packedAt,
     dutyDay: dutyDayFor(r.surgery?.scheduledDate ?? r.scheduledSurgeryDate, true),
+    caseDay: dutyDayFor(r.surgery?.scheduledDate ?? r.scheduledSurgeryDate, false),
   }));
 }
 

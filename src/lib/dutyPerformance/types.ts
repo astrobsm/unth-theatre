@@ -71,6 +71,18 @@ export interface DutyEvent {
    * line rather than to a guessed one.
    */
   dutyDay?: string | null;
+  /**
+   * The WAT day of the OPERATION itself, which is not the same thing.
+   *
+   * dutyDay above is the day somebody had to ACT, and for a review or a
+   * pack done the evening before that is the day BEFORE the list. Both
+   * are needed and they are not interchangeable: a theatre asked for
+   * Tuesday's outstanding work means Tuesday's CASES, and a screen that
+   * answered with Monday's dates reads as a broken filter.
+   *
+   * Reported on 2 December, against exactly that.
+   */
+  caseDay?: string | null;
 }
 
 export interface DutyDefinition {

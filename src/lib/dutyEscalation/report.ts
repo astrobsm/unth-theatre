@@ -73,7 +73,17 @@ export interface EscalationRow {
   /** The case, as a person would say it. */
   label: string;
   unit: string | null;
-  /** The WAT day the person had to act, where the duty knows it. */
+  /**
+   * The day of the OPERATION. What a theatre means by "Tuesday's cases",
+   * and what the period filters on.
+   */
+  caseDay: string | null;
+  /**
+   * The day the person had to ACT, which for a review or a pack is the
+   * evening BEFORE the list. Shown beside the case day rather than
+   * instead of it: a screen that showed only this answered a request for
+   * Tuesday with Monday's dates and read as a broken filter.
+   */
   dutyDay: string | null;
   dueAt: string | null;
   personName: string | null;
@@ -107,6 +117,7 @@ export function outstandingRows(duty: DutyKey, events: DutyEvent[]): EscalationR
         owner: def.owner,
         label: e.label,
         unit: e.unit ?? null,
+        caseDay: e.caseDay ?? null,
         dutyDay: e.dutyDay ?? null,
         dueAt: iso(e.dueAt),
         // Never carried for a duty that cannot attribute. A packer's name on

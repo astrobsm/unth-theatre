@@ -108,8 +108,15 @@ export async function buildEscalationPdf(report: EscalationReport): Promise<Blob
     autoTable(doc, {
       ...TABLE_STYLES,
       startY: y,
-      head: [['Day', 'Case', 'Unit', section.attributable ? 'Responsible' : 'Responsible (team)']],
+      head: [[
+        'Operation date', 'Was due', 'Case', 'Unit',
+        section.attributable ? 'Responsible' : 'Responsible (team)',
+      ]],
       body: shown.map((r) => [
+        // The OPERATION first. A reader asked about Tuesday's list wants
+        // Tuesday's cases; the evening the work fell due is the second
+        // column, not the only one.
+        dayOf(r.caseDay),
         dayOf(r.dutyDay ?? r.dueAt),
         r.label,
         r.unit ?? 'Not recorded',

@@ -26,6 +26,7 @@ interface Row {
   owner: string;
   label: string;
   unit: string | null;
+  caseDay: string | null;
   dutyDay: string | null;
   dueAt: string | null;
   personName: string | null;
@@ -186,6 +187,11 @@ export default function DutyEscalationPage() {
         >
           {loading ? 'Reading…' : 'Show'}
         </button>
+        <p className="w-full text-xs text-gray-500">
+          By the date of the OPERATION. A review or a pack is due the evening before,
+          so the day somebody had to act is usually the day before the case — both
+          are shown.
+        </p>
       </div>
 
       {error && (
@@ -248,7 +254,8 @@ export default function DutyEscalationPage() {
                 <table className="w-full text-sm">
                   <thead className="bg-white text-left text-xs text-gray-500">
                     <tr>
-                      <th className="px-3 py-2 font-medium">Day</th>
+                      <th className="px-3 py-2 font-medium">Operation date</th>
+                      <th className="px-3 py-2 font-medium">Was due</th>
                       <th className="px-3 py-2 font-medium">Case</th>
                       <th className="px-3 py-2 font-medium">Unit</th>
                       <th className="px-3 py-2 font-medium">Responsible</th>
@@ -257,7 +264,10 @@ export default function DutyEscalationPage() {
                   <tbody className="divide-y divide-gray-100">
                     {s.rows.slice(0, 200).map((r, i) => (
                       <tr key={`${r.duty}-${i}`}>
-                        <td className="px-3 py-2 whitespace-nowrap text-gray-600">
+                        <td className="px-3 py-2 whitespace-nowrap font-medium text-gray-900">
+                          {(r.caseDay ?? '').slice(0, 10) || '—'}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-gray-500">
                           {(r.dutyDay ?? r.dueAt ?? '').slice(0, 10) || '—'}
                         </td>
                         <td className="px-3 py-2">{r.label}</td>
