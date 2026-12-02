@@ -331,6 +331,7 @@ export default function DashboardLayout({
     { href: '/dashboard/preop-reviews', icon: Syringe, label: 'Pre-op Reviews' },
     { href: '/dashboard/preop-reviews/watch', icon: UserCheck, label: "Tomorrow's Reviews", badge: 'NEW' },
     { href: '/dashboard/prescription-approvals', icon: Shield, label: 'Anaesthetic Prescription Approval', badge: 'NEW' },
+    { href: '/dashboard/duty-escalation', icon: ShieldAlert, label: 'Outstanding Duties', badge: 'NEW' },
     { href: '/dashboard/prescriptions', icon: FileText, label: 'Theatre Pharmacy' },
     // The scheme's own counter, added 25 November 2026. A separate entry
     // rather than a tab on the one above: the two desks hold different

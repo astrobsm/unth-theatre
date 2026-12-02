@@ -118,6 +118,13 @@ export const MODULES: AppModule[] = [
   // The page shows each of them only their own cases; a registrar-grade
   // approval carries an attestation that the unit consultant was consulted.
   { id: 'prescription-approvals', label: 'Anaesthetic Prescription Approval', paths: ['/dashboard/prescription-approvals'], defaultRoles: ['CONSULTANT_ANAESTHETIST', 'ANAESTHETIST', 'PHARMACIST'], category: 'Pre-Op' },
+  // WHO MAY GENERATE AN UNSIGNED REPORT ABOUT NAMED COLLEAGUES.
+  //
+  // Theatre management, the clinical heads, and the two offices it is
+  // addressed to. Deliberately narrow: the document carries no author by
+  // design, and one that anybody could produce about anybody would be a
+  // weapon rather than a record. See lib/dutyEscalation/report.ts.
+  { id: 'duty-escalation', label: 'Outstanding Duties', paths: ['/dashboard/duty-escalation'], defaultRoles: ['THEATRE_MANAGER', 'THEATRE_CHAIRMAN', 'CHIEF_MEDICAL_DIRECTOR', 'CMAC', 'DC_MAC', 'HEAD_OF_SURGERY', 'HEAD_OF_OBSTETRICS_GYNAECOLOGY', 'HEAD_OF_ANAESTHESIA', ...ADMIN_VIEWERS], category: 'Reports' },
   // Renamed from "Pharmacy" on 25 November 2026, when the NHIA desk was
   // added. A LABEL CHANGE ONLY: the module id, the path and every row of
   // history stay as they are, because renaming the id would orphan the
