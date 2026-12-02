@@ -35,14 +35,18 @@
   // deploy.sh correctly refuses to pull over changes that exist only on that
   // box, so the deploy after each deploy failed. Declared up front, Next finds
   // nothing to change and the tree stays clean.
-  "include": [
-    "next-env.d.ts",
-    "**/*.ts",
-    "**/*.tsx",
-    ".next/types/**/*.ts",
-    ".next-build/types/**/*.ts",
-    ".next-verify/types/**/*.ts"
-  ],
+  // .next-build/types is here so that NEXT DOES NOT ADD IT. next build
+  // rewrites this file to add the dist directory types, and the deploy
+  // builds into .next-build (see next.config.js). Without the entry, every
+  // deploy left tsconfig.json modified on the theatre server, and deploy.sh
+  // correctly refuses to pull over changes that exist only on that box --
+  // so each deploy broke the one after it.
+  //
+  // A LOCAL VERIFICATION BUILD MUST USE .next-build TOO, for the same
+  // reason: any other dist directory adds a third entry here and it gets
+  // committed. Run NEXT_DIST_DIR=.next-build npx next build to check a
+  // change the type checker cannot see, such as a bad route export.
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next-build/types/**/*.ts"],
   // scripts/imprest-tests holds the imprest system's ORIGINAL vitest suites,
   // kept byte-identical so their assertions still mean what their authors
   // intended. They are executed by scripts/imprest-tests/run-all.js, which
