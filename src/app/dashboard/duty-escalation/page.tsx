@@ -43,6 +43,37 @@ interface Section {
   attributable: boolean;
 }
 
+interface CaseRow {
+  id: string;
+  caseDay: string;
+  dueDay: string;
+  label: string;
+  unit: string | null;
+  scheduledTime: string | null;
+  surgeonName: string | null;
+  consultantNames: string[];
+  seniorRegistrarNames: string[];
+  reviewed: boolean;
+  expectedReviewerName: string | null;
+  drugsTotal: number;
+  drugsUnpacked: number;
+  consumablesTotal: number;
+  consumablesUnpacked: number;
+  gaps: ('REVIEW' | 'DRUGS' | 'CONSUMABLES')[];
+}
+
+interface CaseReport {
+  rows: CaseRow[];
+  casesInPeriod: number;
+  casesOutstanding: number;
+  notReviewed: number;
+  drugsNotPacked: number;
+  consumablesNotPacked: number;
+  byUnit: { unit: string; cases: number }[];
+  byReviewer: { name: string; cases: number }[];
+  caseDays: string[];
+}
+
 interface Report {
   from: string;
   to: string;
@@ -93,6 +124,11 @@ export default function DutyEscalationPage() {
   const [confirmSend, setConfirmSend] = useState(false);
   /** The operation days the rows actually carry, from the server. */
   const [caseDays, setCaseDays] = useState<string[]>([]);
+  /** One row per CASE. The answer to the question this screen is asked. */
+  const [cases, setCases] = useState<CaseReport | null>(null);
+  const [caseHead, setCaseHead] = useState('');
+  /** Line-by-line is kept, behind a disclosure. 470 rows is not a report. */
+  const [showLines, setShowLines] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -106,6 +142,8 @@ export default function DutyEscalationPage() {
     // doubted, and a reporting screen that cannot be trusted is worse
     // than no reporting screen.
     setReport(null);
+    setCases(null);
+    setCaseHead('');
     setCaseDays([]);
     setConfirmSend(false);
     try {
@@ -117,6 +155,8 @@ export default function DutyEscalationPage() {
         return;
       }
       setReport(d.report);
+      setCases(d.cases ?? null);
+      setCaseHead(d.caseHeadline ?? '');
       setCaseDays(d.caseDays ?? []);
       setPeriod(d.periodLabel ?? '');
       setHead(d.headline ?? '');
@@ -292,8 +332,115 @@ export default function DutyEscalationPage() {
             </div>
           )}
 
+          {/* ONE ROW PER CASE. The question this screen is asked is which
+              cases are not ready and whose they are; the per-duty lists below
+              answer it one glove at a time. */}
+          {cases && (
+            <div className="mt-4 rounded-lg border border-gray-200 bg-white overflow-hidden">
+              <div className="border-b border-gray-100 bg-gray-50 px-3 py-2">
+                <p className="text-sm font-semibold text-gray-900">
+                  Cases not ready — {cases.casesOutstanding} of {cases.casesInPeriod} booked
+                </p>
+                <p className="mt-0.5 text-xs text-gray-600">{caseHead}</p>
+              </div>
+              {cases.rows.length === 0 ? (
+                <p className="px-3 py-4 text-sm text-gray-600">
+                  Every booked case in this period is reviewed and packed.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-white text-left text-xs text-gray-500">
+                      <tr>
+                        <th className="px-3 py-2 font-medium">Operation date</th>
+                        <th className="px-3 py-2 font-medium">Case</th>
+                        <th className="px-3 py-2 font-medium">Unit</th>
+                        <th className="px-3 py-2 font-medium">Consultant</th>
+                        <th className="px-3 py-2 font-medium">Senior registrar</th>
+                        <th className="px-3 py-2 font-medium">Review</th>
+                        <th className="px-3 py-2 font-medium">Drugs</th>
+                        <th className="px-3 py-2 font-medium">Consumables</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {cases.rows.map((c) => (
+                        <tr key={c.id}>
+                          <td className="px-3 py-2 whitespace-nowrap font-medium text-gray-900">
+                            {c.caseDay}
+                            {c.scheduledTime ? <span className="text-gray-500"> {c.scheduledTime}</span> : null}
+                          </td>
+                          <td className="px-3 py-2">{c.label}</td>
+                          <td className="px-3 py-2 text-gray-600">{c.unit ?? 'Not recorded'}</td>
+                          <td className="px-3 py-2">
+                            {c.consultantNames.length
+                              ? c.consultantNames.join(', ')
+                              : <span className="text-amber-700">none named</span>}
+                          </td>
+                          <td className="px-3 py-2">
+                            {c.seniorRegistrarNames.length
+                              ? c.seniorRegistrarNames.join(', ')
+                              : <span className="text-amber-700">none named</span>}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {c.reviewed ? (
+                              <span className="text-green-700">done</span>
+                            ) : (
+                              <span className="font-medium text-red-700">
+                                not reviewed
+                                {c.expectedReviewerName ? ` — ${c.expectedReviewerName}` : ' — nobody assigned'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {c.drugsUnpacked > 0
+                              ? <span className="font-medium text-red-700">{c.drugsUnpacked} of {c.drugsTotal} unpacked</span>
+                              : <span className="text-green-700">packed</span>}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {c.consumablesUnpacked > 0
+                              ? <span className="font-medium text-red-700">{c.consumablesUnpacked} of {c.consumablesTotal} unpacked</span>
+                              : <span className="text-green-700">packed</span>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {cases && cases.byReviewer.length > 0 && (
+            <div className="mt-3 rounded-lg border border-gray-200 bg-white p-3">
+              <p className="text-sm font-semibold text-gray-900">Unreviewed cases, by anaesthetist</p>
+              <ul className="mt-2 flex flex-wrap gap-2">
+                {cases.byReviewer.map((p) => (
+                  <li key={p.name} className="rounded-full bg-gray-100 px-3 py-1 text-xs text-gray-800">
+                    {p.name} · <span className="font-semibold">{p.cases}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-xs text-gray-500">
+                A count is not a verdict. One name against a whole unit’s list may be a person
+                not reviewing, or a person covering a unit alone — the records cannot tell the
+                two apart, and the roster can.
+              </p>
+            </div>
+          )}
+
+          {/* Line by line, for whoever has to go and pack it. Behind a
+              disclosure because 470 rows of gloves and syringes is not a
+              report, and it buried the question on the day it shipped. */}
+          <button
+            type="button"
+            onClick={() => setShowLines((v) => !v)}
+            className="mt-4 text-sm font-medium text-blue-700 underline"
+          >
+            {showLines ? 'Hide the item-by-item lists' : 'Show the item-by-item lists'}
+          </button>
+
           {/* The cases themselves. */}
-          {report.sections.filter((s) => s.outstanding > 0).map((s) => (
+          {showLines && report.sections.filter((s) => s.outstanding > 0).map((s) => (
             <div key={s.duty} className="mt-4 rounded-lg border border-gray-200 bg-white overflow-hidden">
               <div className="border-b border-gray-100 bg-gray-50 px-3 py-2">
                 <p className="text-sm font-semibold text-gray-900">

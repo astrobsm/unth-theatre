@@ -15,6 +15,10 @@ import {
 import {
   ESCALATION_RECIPIENT_ROLES, ESCALATION_ROLES, MAX_RANGE_DAYS, rangeDays,
 } from '../../src/lib/dutyEscalation/access';
+import {
+  buildCaseReadiness, caseHeadline, toRow, watDayOf, dayBefore,
+  type CaseReadinessInput,
+} from '../../src/lib/dutyEscalation/byCase';
 import { MODULES } from '../../src/lib/modules';
 import type { DutyEvent } from '../../src/lib/dutyPerformance/types';
 
@@ -275,6 +279,144 @@ describe('it opens on the question it is actually asked', () => {
   it('the stated rule matches the one the watch enforces', () => {
     const watch = read('src/lib/anaesthesia/reviewWatch.ts');
     expect(watch).toContain('9pm WAT the evening before');
+  });
+});
+
+const aCase = (over: Partial<CaseReadinessInput> = {}): CaseReadinessInput => ({
+  id: 'c1',
+  scheduledDate: '2026-12-02T00:00:00.000Z',
+  scheduledTime: '09:00',
+  procedureName: 'Right hemicolectomy',
+  unit: 'GS Unit II',
+  patientName: 'A Patient',
+  folderNumber: '123456',
+  surgeonName: 'Dr Eze',
+  consultantNames: ['Prof Okafor'],
+  seniorRegistrarNames: ['Dr Nwankwo'],
+  reviewed: false,
+  expectedReviewerName: 'Dr Ezugwu',
+  reviewedByName: null,
+  drugsTotal: 6,
+  drugsUnpacked: 6,
+  consumablesTotal: 33,
+  consumablesUnpacked: 33,
+  ...over,
+});
+
+describe('one row per case, not one row per glove', () => {
+  it('counts the lines instead of listing them', () => {
+    // A single day came out as 470 consumable rows and 88 drug rows, and the
+    // question disappeared into them.
+    const r = buildCaseReadiness('2026-12-02', '2026-12-02', [aCase()]);
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0].drugsUnpacked).toBe(6);
+    expect(r.rows[0].consumablesUnpacked).toBe(33);
+  });
+
+  it('names the consultant and the senior registrar on every case', () => {
+    const r = buildCaseReadiness('2026-12-02', '2026-12-02', [aCase()]);
+    expect(r.rows[0].consultantNames).toEqual(['Prof Okafor']);
+    expect(r.rows[0].seniorRegistrarNames).toEqual(['Dr Nwankwo']);
+  });
+
+  it('shows only the cases short of something', () => {
+    // A list of everything in order is a longer document nobody finishes.
+    const ready = aCase({
+      id: 'c2', reviewed: true, drugsUnpacked: 0, consumablesUnpacked: 0,
+    });
+    const r = buildCaseReadiness('2026-12-02', '2026-12-02', [aCase(), ready]);
+    expect(r.casesInPeriod).toBe(2);
+    expect(r.casesOutstanding).toBe(1);
+    expect(r.rows.map((x) => x.id)).toEqual(['c1']);
+  });
+
+  it('says which of the three is missing', () => {
+    expect(toRow(aCase()).gaps).toEqual(['REVIEW', 'DRUGS', 'CONSUMABLES']);
+    expect(toRow(aCase({ reviewed: true, drugsUnpacked: 0 })).gaps).toEqual(['CONSUMABLES']);
+  });
+
+  it('derives the operation day and the day it was all due', () => {
+    const row = toRow(aCase());
+    expect(row.caseDay).toBe('2026-12-02');
+    expect(row.dueDay).toBe('2026-12-01');
+  });
+
+  it('tallies unreviewed cases by the anaesthetist who owed them', () => {
+    const r = buildCaseReadiness('2026-12-02', '2026-12-02', [
+      aCase({ id: 'a' }), aCase({ id: 'b' }),
+      aCase({ id: 'c', expectedReviewerName: 'Dr Other' }),
+    ]);
+    expect(r.byReviewer).toEqual([
+      { name: 'Dr Ezugwu', cases: 2 },
+      { name: 'Dr Other', cases: 1 },
+    ]);
+  });
+
+  it('never invents a reviewer for a case nobody was assigned', () => {
+    const r = buildCaseReadiness('2026-12-02', '2026-12-02', [
+      aCase({ expectedReviewerName: null }),
+    ]);
+    expect(r.byReviewer).toEqual([]);
+    expect(r.rows[0].expectedReviewerName).toBeNull();
+  });
+
+  it('leads with the count of cases, not the count of items', () => {
+    const r = buildCaseReadiness('2026-12-02', '2026-12-02', [aCase()]);
+    expect(caseHeadline(r)).toContain('1 of 1 booked case');
+    expect(caseHeadline(r)).toContain('never reviewed');
+  });
+
+  it('says so plainly when the list is clean', () => {
+    const r = buildCaseReadiness('2026-12-02', '2026-12-02', [
+      aCase({ reviewed: true, drugsUnpacked: 0, consumablesUnpacked: 0 }),
+    ]);
+    expect(caseHeadline(r)).toContain('are reviewed and packed');
+  });
+});
+
+describe('one date, from the surgery itself', () => {
+  it('reads the operation day in WAT', () => {
+    // The duty collectors each filter on their own copy of the date, and one
+    // day's report came back carrying two different operation days. This
+    // reads Surgery.scheduledDate and nothing else.
+    expect(watDayOf('2026-12-02T00:00:00.000Z')).toBe('2026-12-02');
+    expect(watDayOf('2026-12-01T23:00:00.000Z')).toBe('2026-12-02');
+  });
+
+  it('the due day is the day before, every time', () => {
+    expect(dayBefore('2026-12-02')).toBe('2026-12-01');
+    expect(dayBefore('2026-01-01')).toBe('2025-12-31');
+    expect(dayBefore('2026-03-01')).toBe('2026-02-28');
+  });
+
+  it('the collector filters on the surgery, not a copy of its date', () => {
+    const lib = codeOf('src/lib/dutyEscalation/collectCases.server.ts');
+    expect(lib).toContain('prisma.surgery.findMany');
+    expect(lib).toContain('scheduledDate: { gte: start, lt: end }');
+    // Cancelled cases need nothing.
+    expect(lib).toContain("status: { not: 'CANCELLED' }");
+  });
+
+  it('counts the lines in the database rather than loading them', () => {
+    const lib = codeOf('src/lib/dutyEscalation/collectCases.server.ts');
+    expect(lib).toContain('groupBy');
+    expect(lib).toContain('packedAt: null');
+    expect(lib).toContain('removedAt: null');
+  });
+});
+
+describe('the item-by-item lists are kept, but not first', () => {
+  it('hides them behind a disclosure', () => {
+    const page = codeOf('src/app/dashboard/duty-escalation/page.tsx');
+    expect(page).toContain('showLines');
+    expect(page).toContain('Show the item-by-item lists');
+  });
+
+  it('shows the case table without one', () => {
+    const page = codeOf('src/app/dashboard/duty-escalation/page.tsx');
+    expect(page).toContain('Cases not ready');
+    expect(page).toContain('Senior registrar');
+    expect(page).toContain('Consultant');
   });
 });
 

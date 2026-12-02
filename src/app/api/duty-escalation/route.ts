@@ -32,6 +32,8 @@ import {
 import {
   ESCALATION_ROLES, MAX_RANGE_DAYS, isDay, rangeDays, watMonthAgo, watToday,
 } from '@/lib/dutyEscalation/access';
+import { collectCaseReadiness } from '@/lib/dutyEscalation/collectCases.server';
+import { buildCaseReadiness, caseHeadline } from '@/lib/dutyEscalation/byCase';
 
 export const dynamic = 'force-dynamic';
 
@@ -80,6 +82,19 @@ export async function GET(request: NextRequest) {
 
     const report = buildEscalationReport(from, to, eventsByDuty);
 
+    // ── THE SAME DAY, BY CASE ───────────────────────────────────────
+    //
+    // The sections above are duty EVENTS, which for packing is one row
+    // per line item: a day came out as 470 consumable rows and the
+    // question disappeared into them. This is the answer to the question
+    // actually asked -- which cases are not ready, and whose they are.
+    //
+    // Built from Surgery.scheduledDate, so the period and the dates on
+    // screen are the same field. The duty collectors each filter on their
+    // own copy of the operation date, and one day's report came back
+    // carrying two different days.
+    const cases = buildCaseReadiness(from, to, await collectCaseReadiness(from, to));
+
     // THE REPORT SHOWS ITS OWN BOUNDARIES.
     //
     // It was doubted on 2 December -- a table left on screen from an
@@ -94,6 +109,9 @@ export async function GET(request: NextRequest) {
       report,
       periodLabel: rangeLabel(from, to),
       headline: headline(report),
+      /** One row per case: what is missing, and who is on it. */
+      cases,
+      caseHeadline: caseHeadline(cases),
       /** The operation days the rows actually carry. */
       caseDays,
       /** What was asked for, echoed so a stale table cannot pass for it. */
