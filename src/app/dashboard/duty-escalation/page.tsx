@@ -178,19 +178,29 @@ export default function DutyEscalationPage() {
    * pattern the estimates screen uses, and the reason this page opens on a
    * phone over hospital wifi.
    */
-  const exportPdf = async () => {
-    if (!report) return;
+  /**
+   * THE REVIEW CHASE, as a document for the CMD.
+   *
+   * One row per case with the consultant and the senior registrar on it, not
+   * one row per glove. The packs go in only if asked for: the review is the
+   * duty this screen exists to chase, and a document that opens with 470
+   * consumable lines buries it.
+   *
+   * jsPDF is imported lazily so it stays out of this page's bundle, which is
+   * why the screen opens at all on a handset over hospital wifi.
+   */
+  const exportPdf = async (withPacking: boolean) => {
+    if (!cases) return;
     setBusy('pdf');
     setNote('');
     try {
-      const [{ buildEscalationPdf, escalationPdfFilename }] = await Promise.all([
-        import('@/lib/dutyEscalation/pdf'),
-      ]);
-      const blob = await buildEscalationPdf(report as never);
+      const { buildReviewChasePdf, reviewChaseFilename } =
+        await import('@/lib/dutyEscalation/reviewPdf');
+      const blob = await buildReviewChasePdf(cases as never, { includePacking: withPacking });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = escalationPdfFilename(report as never);
+      a.download = reviewChaseFilename(cases as never);
       a.click();
       URL.revokeObjectURL(url);
       setNote('Downloaded. The document carries no name.');
@@ -521,12 +531,23 @@ export default function DutyEscalationPage() {
 
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <button
-              onClick={() => void exportPdf()}
-              disabled={busy !== '' || report.totalOutstanding === 0}
-              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-800 disabled:opacity-50"
+              onClick={() => void exportPdf(false)}
+              disabled={busy !== '' || !cases || cases.notReviewed === 0}
+              title={cases && cases.notReviewed === 0
+                ? 'Every case in this period was reviewed.'
+                : 'One page per case, with the consultant and senior registrar. No author line.'}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
             >
               {busy === 'pdf' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              Export PDF
+              Export the review chase (PDF)
+            </button>
+            <button
+              onClick={() => void exportPdf(true)}
+              disabled={busy !== '' || !cases || cases.casesOutstanding === 0}
+              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-800 disabled:opacity-50"
+            >
+              <Download className="w-4 h-4" />
+              …with the packs as well
             </button>
 
             {!confirmSend ? (

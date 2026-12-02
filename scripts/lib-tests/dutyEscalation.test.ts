@@ -420,6 +420,79 @@ describe('the item-by-item lists are kept, but not first', () => {
   });
 });
 
+describe('the review is the subject, and the PDF is the deliverable', () => {
+  const pdf = () => codeOf('src/lib/dutyEscalation/reviewPdf.ts');
+  const page = () => codeOf('src/app/dashboard/duty-escalation/page.tsx');
+
+  it('the document is about cases not reviewed', () => {
+    expect(pdf()).toContain("documentTitle: 'CASES NOT REVIEWED BEFORE SURGERY'");
+  });
+
+  it('names the consultant and the senior registrar on every line', () => {
+    const src = pdf();
+    expect(src).toContain("'Consultant'");
+    expect(src).toContain("'Senior registrar'");
+    expect(src).toContain('r.consultantNames');
+    expect(src).toContain('r.seniorRegistrarNames');
+  });
+
+  it('says why a missing review is different from a missing pack', () => {
+    // A list of names with no argument attached is read as a complaint.
+    expect(read('src/lib/dutyEscalation/reviewPdf.ts'))
+      .toContain('cannot be put right on the morning of surgery');
+  });
+
+  it('leaves the packs out unless they are asked for', () => {
+    expect(pdf()).toContain('options.includePacking');
+  });
+
+  it('still carries no author line, and nothing may add one', () => {
+    expect(pdf()).not.toContain('preparedBy');
+    expect(pdf()).toContain('UNSIGNED_NOTE');
+  });
+
+  it('is the primary button on the screen', () => {
+    const p = page();
+    expect(p).toContain('Export the review chase (PDF)');
+    expect(p).toContain('exportPdf(false)');
+    expect(p).toContain('exportPdf(true)');
+  });
+
+  it('builds from the case table, not the line items', () => {
+    expect(page()).toContain("import('@/lib/dutyEscalation/reviewPdf')");
+    expect(page()).toContain('buildReviewChasePdf(cases');
+  });
+});
+
+describe('the notice to the CMD leads with the review', () => {
+  const send = () => read('src/app/api/duty-escalation/send/route.ts');
+
+  it('opens on the unreviewed count, not the largest raw number', () => {
+    // "470 outstanding" to a Chief Medical Director is 470 gloves, not 470
+    // operations.
+    expect(send()).toContain('had no `');
+    expect(send()).toContain('pre-operative anaesthetic review by the time it was due');
+  });
+
+  it('counts the packs as CASES', () => {
+    const src = send();
+    expect(src).toContain('cases.drugsNotPacked');
+    expect(src).toContain('cases.consumablesNotPacked');
+  });
+
+  it('warns that a count is not a verdict', () => {
+    expect(send()).toContain('A count is not a verdict');
+  });
+
+  it('is titled for the duty it chases', () => {
+    expect(send()).toContain('Cases not reviewed before surgery');
+  });
+
+  it('sends nothing when every case is ready', () => {
+    expect(send()).toContain('cases.casesOutstanding === 0');
+  });
+});
+
 describe('the period, as a person would write it', () => {
   it('collapses a single month', () => {
     expect(rangeLabel('2026-11-01', '2026-11-30')).toBe('1 – 30 November 2026');
@@ -495,7 +568,8 @@ describe('the notice to the two offices', () => {
   it('sends nothing when nothing is outstanding', () => {
     // A notice saying all is well is the one that teaches both offices to
     // stop opening them.
-    expect(send()).toContain('totalOutstanding === 0');
+    // Counted in CASES now, not in line items.
+    expect(send()).toContain('cases.casesOutstanding === 0');
   });
 
   it('audits the action, which is why "unsigned" is the honest word', () => {

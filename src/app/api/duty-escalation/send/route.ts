@@ -27,8 +27,10 @@ import prisma from '@/lib/prisma';
 import { collectDutyEvents } from '@/lib/dutyPerformance/collect';
 import type { DutyEvent, DutyKey } from '@/lib/dutyPerformance/types';
 import {
-  ESCALATION_DUTIES, buildEscalationReport, headline, rangeLabel,
+  ESCALATION_DUTIES, buildEscalationReport, rangeLabel,
 } from '@/lib/dutyEscalation/report';
+import { collectCaseReadiness } from '@/lib/dutyEscalation/collectCases.server';
+import { buildCaseReadiness } from '@/lib/dutyEscalation/byCase';
 import { ESCALATION_RECIPIENT_ROLES, ESCALATION_ROLES, isDay } from '@/lib/dutyEscalation/access';
 
 export const dynamic = 'force-dynamic';
@@ -51,14 +53,19 @@ export async function POST(request: NextRequest) {
     const eventsByDuty: Partial<Record<DutyKey, DutyEvent[]>> = {};
     for (const [duty, events] of collected) eventsByDuty[duty] = events;
     const report = buildEscalationReport(from, to, eventsByDuty);
+    // By CASE, which is what the notice is written in. The duty sections
+    // count line items, and "470 outstanding" to a Chief Medical Director
+    // is 470 gloves, not 470 operations.
+    const cases = buildCaseReadiness(from, to, await collectCaseReadiness(from, to));
 
     // NOTHING OUTSTANDING IS NOT NEWS. A notice to the CMD saying everything
     // is in order is the message that teaches both offices to stop opening
     // them, and the one that matters then goes unread with the rest.
-    if (report.totalOutstanding === 0) {
+    if (cases.casesOutstanding === 0) {
       return NextResponse.json({
         sent: 0,
-        message: `Nothing is outstanding for ${rangeLabel(from, to)}, so nothing was sent.`,
+        message: `Every booked case in ${rangeLabel(from, to)} is reviewed and packed, so `
+          + 'nothing was sent.',
       });
     }
 
@@ -77,22 +84,45 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const worst = report.byUnit.slice(0, 3)
-      .map((u) => `${u.unit} (${u.outstanding})`)
+    // THE REVIEW LEADS. It is the duty that cannot be put right in the
+    // morning: it needs the patient, an anaesthetist and the evening before.
+    // The packs follow, as CASES rather than as line items.
+    const unreviewed = cases.rows.filter((r) => !r.reviewed);
+    const worstUnits = cases.byUnit.slice(0, 3)
+      .map((u) => `${u.unit} (${u.cases})`)
       .join(', ');
+    const worstReviewers = cases.byReviewer.slice(0, 5)
+      .map((x) => `${x.name} (${x.cases})`)
+      .join(', ');
+
     const lines = [
-      headline(report),
+      `${unreviewed.length} of ${cases.casesInPeriod} booked case`
+      + `${cases.casesInPeriod === 1 ? '' : 's'} in ${rangeLabel(from, to)} had no `
+      + 'pre-operative anaesthetic review by the time it was due, 9pm the evening before '
+      + 'surgery.',
       '',
-      ...report.sections
-        .filter((s) => s.outstanding > 0)
-        .map((s) => `  ${s.label}: ${s.outstanding} of ${s.due} never completed (${s.owner}).`),
+      'A case with no review cannot safely be started, and unlike a drug or consumable pack '
+      + 'it cannot be put right on the morning: it needs the patient, an anaesthetist and the '
+      + 'evening before. A case that reaches the theatre door unreviewed is either cancelled '
+      + 'after the patient has fasted and the list has been planned around it, or it proceeds '
+      + 'without the assessment that would have found the reason not to.',
       '',
-      worst ? `Most affected units: ${worst}.` : '',
+      ...(worstReviewers
+        ? [`Unreviewed cases by the anaesthetist the roster assigned: ${worstReviewers}.`,
+          'A count is not a verdict: one name against a unit’s whole list may be one person '
+          + 'covering it alone, which the roster can show and these records cannot.',
+          '']
+        : []),
+      ...(worstUnits ? [`Units with cases not ready: ${worstUnits}.`, ''] : []),
+      `Also outstanding in the same period: ${cases.drugsNotPacked} case`
+      + `${cases.drugsNotPacked === 1 ? '' : 's'} with drugs unpacked and `
+      + `${cases.consumablesNotPacked} with consumables unpacked. An item never packed has no `
+      + 'packer on record, so those are the department’s to answer rather than any one '
+      + 'member’s.',
       '',
-      'When one team does not do its part the rest of the theatre carries it, and the delay '
-      + 'reaches a patient who was already waiting. The full list, case by case, is on the '
+      'The full list, case by case with the consultant and senior registrar on each, is on the '
       + 'Outstanding Duties screen for this period.',
-    ].filter((l) => l !== '' || true).join('\n');
+    ].join('\n');
 
     // One notice each. Created individually rather than with createMany so a
     // single bad recipient id cannot silently drop the whole escalation.
@@ -103,7 +133,7 @@ export async function POST(request: NextRequest) {
           data: {
             userId: r.id,
             type: 'SYSTEM_ALERT',
-            title: `Outstanding theatre duties — ${rangeLabel(from, to)}`,
+            title: `Cases not reviewed before surgery — ${rangeLabel(from, to)}`,
             message: lines,
             link: `/dashboard/duty-escalation?from=${from}&to=${to}`,
           },
@@ -128,8 +158,9 @@ export async function POST(request: NextRequest) {
           changes: JSON.stringify({
             from,
             to,
-            totalDue: report.totalDue,
-            totalOutstanding: report.totalOutstanding,
+            casesInPeriod: cases.casesInPeriod,
+            notReviewed: cases.notReviewed,
+            casesOutstanding: cases.casesOutstanding,
             recipients: recipients.map((r) => r.role),
             note: 'Escalation notice sent unsigned; recipients are not told who generated it.',
           }),
