@@ -69,9 +69,28 @@ const ATTRIBUTION =
 
 const names = (xs: string[]): string => (xs.length ? xs.join(', ') : 'none named');
 
+/** One specialty's rostered anaesthetists for the day. */
+export interface AnaesthetistOnList {
+  unit: string;
+  source: string;
+  consultant: string | null;
+  seniorRegistrar: string | null;
+  registrar: string | null;
+}
+
 export interface ReviewChaseOptions {
   /** Include the packing gaps as an appendix. Off by default. */
   includePacking?: boolean;
+  /**
+   * The anaesthetists the roster had on each specialty that day.
+   *
+   * Printed because a list of unreviewed cases with no team beside it
+   * invites the reader to guess who should have done them. With the roster
+   * on the page the answer is one of two things -- the rostered team did
+   * not review their list, or nobody was rostered to it -- and those need
+   * different remedies from different people.
+   */
+  anaesthetistTeams?: AnaesthetistOnList[];
 }
 
 export async function buildReviewChasePdf(
@@ -156,6 +175,38 @@ export async function buildReviewChasePdf(
       body: report.byUnit.map((u) => [u.unit, String(u.cases)]),
     });
     y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 6;
+  }
+
+  // ── Who was on the list ──────────────────────────────────────────────
+  const teams = options.anaesthetistTeams ?? [];
+  if (teams.length) {
+    y = ensureSpace(doc, y, 44);
+    y = drawSectionHeading(doc, 'Anaesthetists on the list that day', y);
+    autoTable(doc, {
+      ...TABLE_STYLES,
+      startY: y,
+      head: [['Unit', 'Consultant', 'Senior registrar', 'Registrar', 'From']],
+      body: teams.map((t) => [
+        t.unit,
+        t.consultant ?? 'none rostered',
+        t.seniorRegistrar ?? 'none rostered',
+        t.registrar ?? 'none rostered',
+        // WHERE THE NAME CAME FROM. An on-call fallback is cover, not an
+        // assignment, and a reader who cannot tell the two apart will hold
+        // somebody to a list they were never given.
+        t.source === 'subspecialty' ? 'rostered to this specialty'
+          : t.source === 'allocated' ? 'allocated to this theatre'
+            : t.source === 'on-call' ? 'on-call cover \u2014 nobody rostered to it'
+              : 'nobody rostered',
+      ]),
+    });
+    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 4;
+    y = drawNoticeBox(doc, 'On the roster', [
+      'A team shown as on-call cover was not rostered to that specialty: the list had no '
+      + 'anaesthetist of its own, which is a rostering gap rather than an individual one. '
+      + 'Where a specialty shows nobody at all, no published roster covered it that day.',
+    ], y);
+    y += 2;
   }
 
   // ── The packs, only if asked for ─────────────────────────────────────

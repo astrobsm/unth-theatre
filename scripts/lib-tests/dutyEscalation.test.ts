@@ -493,6 +493,76 @@ describe('the notice to the CMD leads with the review', () => {
   });
 });
 
+describe('exporting a day’s unreviewed cases from the reviews screen', () => {
+  const route = () => codeOf('src/app/api/preop-reviews/not-reviewed/route.ts');
+  const page = () => codeOf('src/app/dashboard/preop-reviews/page.tsx');
+  const pdf = () => codeOf('src/lib/dutyEscalation/reviewPdf.ts');
+
+  it('answers for one selected date', () => {
+    expect(route()).toContain("searchParams.get('date')");
+    expect(route()).toContain('collectCaseReadiness(date, date)');
+  });
+
+  it('reads the same records as the escalation report', () => {
+    // The two screens disagreed about which cases were unreviewed when each
+    // duty collector filtered on its own copy of the operation date.
+    expect(route()).toContain('collectCaseReadiness');
+    expect(route()).toContain('buildCaseReadiness');
+  });
+
+  it('returns only the cases nobody reviewed', () => {
+    expect(route()).toContain('cases.rows.filter((r) => !r.reviewed)');
+  });
+
+  it('names the anaesthetists the roster had on each list', () => {
+    // Asked for directly. A list of unreviewed cases with no team beside it
+    // invites the reader to guess who should have done them.
+    const r = route();
+    expect(r).toContain('getAnaesthetistTeamsForDate');
+    expect(r).toContain('selectTeam');
+    expect(r).toContain('seniorRegistrar');
+  });
+
+  it('uses the shared roster resolver rather than its own', () => {
+    // The booking form, the readiness board and the coverage screen all have
+    // to agree about who is covering a specialty today.
+    expect(route()).toContain("from '@/lib/anaesthetistTeam'");
+    expect(route()).not.toContain('prisma.roster');
+  });
+
+  it('says where each name came from', () => {
+    // On-call cover is not an assignment, and a reader who cannot tell them
+    // apart will hold somebody to a list they were never given.
+    const src = pdf();
+    expect(src).toContain('on-call cover');
+    expect(src).toContain('nobody rostered');
+  });
+
+  it('is not open to every role that can see the screen', () => {
+    // Surgeons can read the reviews page; a one-click export naming which
+    // anaesthetists did not review is a departmental matter.
+    const r = read('src/app/api/preop-reviews/not-reviewed/route.ts');
+    const roles = r.slice(r.indexOf('const EXPORT_ROLES'), r.indexOf('] as const'));
+    expect(roles).toContain('ANAESTHETIST');
+    expect(roles).toContain('HEAD_OF_ANAESTHESIA');
+    expect(roles).not.toContain("'SURGEON'");
+  });
+
+  it('has a button on the reviews screen', () => {
+    expect(page()).toContain('Export cases not reviewed (PDF)');
+    expect(page()).toContain('exportNotReviewed');
+  });
+
+  it('says so rather than making an empty document', () => {
+    expect(page()).toContain('has been reviewed');
+    expect(page()).toContain('nothing to export');
+  });
+
+  it('builds the same document as the escalation screen', () => {
+    expect(page()).toContain("import('@/lib/dutyEscalation/reviewPdf')");
+  });
+});
+
 describe('the period, as a person would write it', () => {
   it('collapses a single month', () => {
     expect(rangeLabel('2026-11-01', '2026-11-30')).toBe('1 – 30 November 2026');

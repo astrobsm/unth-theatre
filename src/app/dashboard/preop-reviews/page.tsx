@@ -88,6 +88,9 @@ export default function PreOpReviewsPage() {
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   // Default to today's booked cases; the date picker lets the user view other days.
   const [dateFilter, setDateFilter] = useState<string>(todayIso());
+  /** The unreviewed-cases export, for the day on screen. */
+  const [exporting, setExporting] = useState(false);
+  const [exportNote, setExportNote] = useState('');
 
   useEffect(() => {
     fetchPageData();
@@ -216,6 +219,65 @@ export default function PreOpReviewsPage() {
     () => groupCasesBySubspecialty(bookedSurgeries, (s) => reviewBySurgeryId.has(s.id)),
     [bookedSurgeries, reviews], // eslint-disable-line react-hooks/exhaustive-deps
   );
+
+  /**
+   * The day's unreviewed cases, as a PDF.
+   *
+   * Fetched rather than built from what is on screen: this list names the
+   * consultant, the senior registrar and the rostered anaesthetic team, and
+   * none of those are on the booked-surgeries table. It reads the same
+   * records as the Outstanding Duties report, so the two cannot disagree
+   * about which cases were unreviewed on a given day.
+   *
+   * jsPDF is imported lazily so it stays out of this page's bundle.
+   */
+  const exportNotReviewed = async () => {
+    setExporting(true);
+    setExportNote('');
+    try {
+      const res = await fetch(`/api/preop-reviews/not-reviewed?date=${dateFilter}`, {
+        cache: 'no-store',
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setExportNote(d.error || 'Could not build the list.');
+        return;
+      }
+      if (!d.notReviewed) {
+        setExportNote(`Every case booked for ${d.periodLabel} has been reviewed — nothing to export.`);
+        return;
+      }
+      const { buildReviewChasePdf, reviewChaseFilename } =
+        await import('@/lib/dutyEscalation/reviewPdf');
+      const report = {
+        from: d.date,
+        to: d.date,
+        rows: d.rows,
+        casesInPeriod: d.casesInPeriod,
+        casesOutstanding: d.rows.length,
+        notReviewed: d.notReviewed,
+        drugsNotPacked: 0,
+        consumablesNotPacked: 0,
+        byUnit: d.byUnit ?? [],
+        byReviewer: d.byReviewer ?? [],
+        caseDays: [d.date],
+      };
+      const blob = await buildReviewChasePdf(report as never, {
+        anaesthetistTeams: d.anaesthetistTeams ?? [],
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = reviewChaseFilename(report as never);
+      a.click();
+      URL.revokeObjectURL(url);
+      setExportNote(`${d.notReviewed} case${d.notReviewed === 1 ? '' : 's'} exported. The document carries no name.`);
+    } catch {
+      setExportNote('Could not reach the server.');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [showApprovalModal, setShowApprovalModal] = useState(false);
@@ -389,6 +451,23 @@ export default function PreOpReviewsPage() {
               />
             </div>
           </div>
+          {/* THE DAY'S UNREVIEWED CASES, AS A DOCUMENT.
+
+              The badges above already say "3 still to review" per specialty.
+              This is the same answer in a form that can be handed to somebody:
+              one row per case with the consultant and senior registrar on it,
+              and the anaesthetists the roster had on each list that day.
+
+              No author line. The people it names are colleagues, and a name on
+              a paper that reaches the CMD cannot be un-forwarded. */}
+          <button
+            onClick={() => void exportNotReviewed()}
+            disabled={exporting}
+            title="One row per unreviewed case, with the anaesthetic team on the list. No author line."
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            {exporting ? 'Building…' : 'Export cases not reviewed (PDF)'}
+          </button>
           {(statusFilter !== 'ALL' || dateFilter !== todayIso()) && (
             <button
               onClick={() => {
@@ -401,6 +480,9 @@ export default function PreOpReviewsPage() {
             </button>
           )}
         </div>
+        {exportNote && (
+          <p className="mt-2 text-sm text-gray-700">{exportNote}</p>
+        )}
       </div>
 
       {/* Stats */}
