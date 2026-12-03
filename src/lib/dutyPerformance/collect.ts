@@ -39,6 +39,10 @@
 
 import prisma from '@/lib/prisma';
 import { reviewDeadline } from '@/lib/anaesthesia/reviewWatch';
+import { ROSTER_DEPARTMENTS } from '@/lib/rosterDepartments';
+import {
+  deadlinesInWindow,
+} from '@/lib/rosterChase/overdue';
 import type { DutyEvent, DutyKey } from './types';
 
 /** A WAT calendar day as the UTC instant it begins. Nigeria is UTC+1 all year. */
@@ -908,6 +912,152 @@ async function collectCaseAvailability(from: string, to: string): Promise<DutyEv
   return events;
 }
 
+/**
+ * Whether each department published its roster for each week, and who owed it.
+ *
+ * ── THE DEADLINE IS NOT DEFINED HERE ──────────────────────────────────────
+ *
+ * It comes from `dueDay()` in lib/rosterChase/overdue.ts — a week before the
+ * period starts — so the analytics, the chase board and every chase message
+ * move together when that rule changes. A second copy of "seven days" in this
+ * file is how the board and the letter end up disagreeing about who was late.
+ *
+ * ── WHICH WEEKS COUNT AS FALLING IN THE WINDOW ────────────────────────────
+ *
+ * The weeks whose DEADLINE lands inside it, not the weeks the window covers.
+ * This duty is performed a week before the period it describes, so a report on
+ * November must grade the publishing that happened in November — which is the
+ * rosters for the first week of December. Anchoring on the period instead
+ * would grade the same department twice at either end of a window and hold
+ * November responsible for a deadline that fell in October.
+ *
+ * A week whose deadline has not passed yet is not an instance at all. It is
+ * not outstanding work to have failed to do something that is not yet due,
+ * and counting it would make every department's figure worse by one every week.
+ *
+ * ── WHY THIS ONE IS ATTRIBUTABLE AND THE PACKS ARE NOT ────────────────────
+ *
+ * Because a supervisor is assigned to the department BEFORE the period, so an
+ * unpublished roster still has an owner. Where the hospital has assigned
+ * exactly one, they are named. Where it has assigned two, NEITHER is named:
+ * both are genuinely responsible and picking one of them by alphabet would put
+ * a real person's name against a figure they only half own. Where it has
+ * assigned nobody, nobody is named — and that is itself the finding, which the
+ * chase board reports as `nobodyToWriteTo`. In all three cases the department
+ * carries the full count, so no outstanding roster ever leaves the denominator.
+ *
+ * DRAFT ROWS ARE NOT A ROSTER. Nothing downstream reads them — not the on-duty
+ * resolver, not the meal counts, not the attribution in this very module — so
+ * a department with a complete draft and no publication has, as far as every
+ * other screen is concerned, submitted nothing. Where that is what happened
+ * the label says so, because "I did it" and "it was published" feel like the
+ * same claim to whoever typed it in and they are not.
+ */
+async function collectRosterSubmission(from: string, to: string): Promise<DutyEvent[]> {
+  const slugs = ROSTER_DEPARTMENTS.map((d) => d.slug);
+
+  // Which weeks fall in the window, and why it is their DEADLINE that
+  // decides rather than the period they cover: see deadlinesInWindow.
+  const periods = deadlinesInWindow(from, to);
+  if (!periods.length) return [];
+
+  const spanStart = new Date(`${periods[0].start}T00:00:00.000Z`);
+  const spanEnd = new Date(`${periods[periods.length - 1].end}T23:59:59.999Z`);
+
+  const [pubs, supervisors, draftRows] = await Promise.all([
+    // Publications OVERLAPPING any period in the span, not those whose
+    // periodStart equals one: a fortnightly roster covering the end of one
+    // week and the start of the next is a real submission for both.
+    prisma.rosterPublication.findMany({
+      where: {
+        department: { in: slugs },
+        status: 'PUBLISHED',
+        periodStart: { lte: spanEnd },
+        periodEnd: { gte: spanStart },
+      },
+      select: {
+        department: true, periodStart: true, periodEnd: true, publishedAt: true,
+        publishedByName: true,
+      },
+    }),
+    prisma.rosterSupervisor.findMany({
+      where: { deptSlug: { in: slugs } },
+      select: { deptSlug: true, user: { select: { id: true, fullName: true } } },
+    }),
+    // One count per department for the whole window, not per week: it is only
+    // used to tell "drafted and never published" from "nothing at all", and a
+    // per-week breakdown of that would cost twelve more queries to sharpen a
+    // sentence in a label.
+    prisma.roster.groupBy({
+      by: ['staffCategory'],
+      where: {
+        staffCategory: { in: ROSTER_DEPARTMENTS.map((d) => d.category) as never },
+        status: 'DRAFT',
+        date: { gte: spanStart, lte: spanEnd },
+      },
+      _count: { _all: true },
+    }),
+  ]);
+
+  const draftByCategory: Record<string, number> = {};
+  draftRows.forEach((r) => { draftByCategory[String(r.staffCategory)] = r._count._all; });
+
+  const supsBySlug: Record<string, { id: string; fullName: string }[]> = {};
+  supervisors.forEach((sv) => {
+    if (!sv.user) return;
+    if (!supsBySlug[sv.deptSlug]) supsBySlug[sv.deptSlug] = [];
+    supsBySlug[sv.deptSlug].push({ id: sv.user.id, fullName: sv.user.fullName });
+  });
+
+  const dayOf = (d: Date): string => d.toISOString().slice(0, 10);
+  const events: DutyEvent[] = [];
+
+  ROSTER_DEPARTMENTS.forEach((dept) => {
+    const mine = pubs.filter((pub) => pub.department === dept.slug);
+    const assigned = supsBySlug[dept.slug] ?? [];
+    // Exactly one assigned supervisor is an owner; two are not an owner each.
+    const owner = assigned.length === 1 ? assigned[0] : null;
+    const draftsInWindow = draftByCategory[dept.category] ?? 0;
+
+    periods.forEach((period) => {
+      const covering = mine
+        .filter((pub) => dayOf(pub.periodStart) <= period.end
+          && dayOf(pub.periodEnd) >= period.start)
+        .sort((a, b) => a.publishedAt.getTime() - b.publishedAt.getTime());
+
+      // The FIRST publication, because submission is when the roster first
+      // arrived. Grading on the latest version would make a department that
+      // corrected a typo in week four look as though it published in week four.
+      const first = covering.length ? covering[0] : null;
+
+      // The deadline is a whole WAT day: anything published before midnight at
+      // the end of it is on time. watDayStart gives 00:00 WAT, so add a day.
+      const dueAt = new Date(watDayStart(period.due).getTime() + 24 * 3_600_000);
+
+      const note = first
+        ? ''
+        : (draftsInWindow > 0 ? ' — drafted, never published' : ' — nothing entered');
+
+      events.push({
+        id: `roster:${dept.slug}:${period.start}`,
+        personId: owner ? owner.id : null,
+        personName: owner ? owner.fullName : null,
+        unit: dept.label,
+        label: `${dept.label} roster, ${period.label}${note}`,
+        dueAt,
+        doneAt: first ? first.publishedAt : null,
+        // The day the publishing was owed, and the day the roster is about.
+        // They are deliberately a week apart: a theatre asking what fell due
+        // last week means the deadline, not the period.
+        dutyDay: period.due,
+        caseDay: period.start,
+      });
+    });
+  });
+
+  return events;
+}
+
 /** Every duty's events for a window, by key. */
 export async function collectDutyEvents(
   duty: DutyKey,
@@ -931,6 +1081,7 @@ export async function collectDutyEvents(
     case 'PACU_ADMISSION': return collectPacuAdmission(from, to);
     case 'PACU_DISCHARGE': return collectPacuDischarge(from, to);
     case 'CASE_AVAILABILITY': return collectCaseAvailability(from, to);
+    case 'ROSTER_SUBMISSION': return collectRosterSubmission(from, to);
     default: return [];
   }
 }

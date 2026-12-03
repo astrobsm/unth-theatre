@@ -24,6 +24,8 @@
 // for; punctuality only over what they actually did.
 // ============================================================
 
+import { ROSTER_DEPARTMENTS, ROSTER_ADMIN_ROLES } from '@/lib/rosterDepartments';
+
 export type DutyKey =
   | 'PREOP_REVIEW'
   | 'PHARMACY_PACKING'
@@ -34,7 +36,8 @@ export type DutyKey =
   | 'PACU_ADMISSION'
   | 'PACU_DISCHARGE'
   | 'PATIENT_RECEPTION'
-  | 'CASE_AVAILABILITY';
+  | 'CASE_AVAILABILITY'
+  | 'ROSTER_SUBMISSION';
 
 /**
  * One instance of a duty: a thing that somebody had to do.
@@ -194,6 +197,38 @@ export interface DutyDefinition {
    */
   graceMinutes: number;
 }
+
+/**
+ * Who may publish a departmental roster — derived, not listed.
+ *
+ * A FIFTH HAND-MAINTAINED ROLE LIST IS THE LAST THING THIS REPO NEEDS. Four
+ * already drift against each other, and this one was wrong on its first
+ * draft: it named a NURSE_MANAGER role that the UserRole enum does not have,
+ * which the guard in scripts/lib-tests/myDutyRecord.test.ts caught. So it is
+ * computed from ROSTER_DEPARTMENTS — the same list the roster screens
+ * themselves enforce — and cannot fall out of step with it.
+ *
+ * THE GLOBAL ADMINISTRATORS ARE REMOVED. Every department's managerRoles
+ * begins with ROSTER_ADMIN_ROLES, because an administrator may edit any
+ * roster. That is right for editing and wrong for a chase: writing to the
+ * theatre manager about the porters' roster twelve times a month is how a
+ * chase becomes noise. Same reasoning, and the same exclusion, as
+ * lib/rosterChase/collect.ts.
+ *
+ * The two clinical heads are named explicitly because managerRoles answers a
+ * different question — who may EDIT a roster — and the head of a department
+ * is who a letter about its roster should actually reach.
+ */
+const ROSTER_PUBLISHER_ROLES: string[] = (() => {
+  const out: string[] = ['HEAD_OF_ANAESTHESIA', 'HEAD_OF_PHARMACY'];
+  ROSTER_DEPARTMENTS.forEach((d) => {
+    d.managerRoles.forEach((r) => {
+      if (ROSTER_ADMIN_ROLES.indexOf(r) !== -1) return;
+      if (out.indexOf(r) === -1) out.push(r);
+    });
+  });
+  return out;
+})();
 
 export const DUTIES: Record<DutyKey, DutyDefinition> = {
   PREOP_REVIEW: {
@@ -608,6 +643,74 @@ export const DUTIES: Record<DutyKey, DutyDefinition> = {
       + 'coordinator find somebody else while there is still a day to do it in.',
     ],
   },
+  // ── The one duty here that is not about a single case ──────────────────────
+  //
+  // Every other duty in this file is owed per patient. This one is owed per
+  // DEPARTMENT PER WEEK, and it is upstream of most of the others: the
+  // on-duty resolver, the meal counts, the booking auto-assign and the
+  // attribution in this very module all read PUBLISHED roster rows, so a
+  // department that published nothing makes its own staff unattributable on
+  // every other line of the report.
+  //
+  // IT IS ATTRIBUTABLE EVEN WHEN NOTHING WAS DONE, which is rare here. A
+  // roster supervisor is assigned BEFORE the period, so an unpublished roster
+  // still has an owner — the same property that makes PREOP_REVIEW
+  // attributable through preop_review_assignments, and the one that
+  // PHARMACY_PACKING and CONSUMABLE_PACKING lack.
+  ROSTER_SUBMISSION: {
+    key: 'ROSTER_SUBMISSION',
+    label: 'Publishing the departmental roster',
+    owner: 'Roster supervisors and heads of department',
+    verb: 'published',
+    deadline: 'the week before the period it covers',
+    why:
+      'A roster is how every other part of this hospital finds out who is on. The '
+      + 'on-duty lists, the meal counts, the automatic team assignment on a booking and '
+      + 'the attribution on this very report all read PUBLISHED roster rows and nothing '
+      + 'else, so a department that has not published is a department whose staff cannot '
+      + 'be named against any duty they performed. It also reaches the people on it: a '
+      + 'nurse cannot arrange childcare for a night shift they learn about that '
+      + 'afternoon, and a pharmacist cannot plan a week of packs from a roster that '
+      + 'arrives on the Monday morning. This is the earliest failure in the chain and '
+      + 'the cheapest to fix.',
+    graceMinutes: 0,
+    where: 'Dashboard → Roster → your department → Publish',
+    subordinates: 'whoever drafts the roster for your department before you publish it',
+    whyShort:
+      'Nothing downstream reads a roster until it is PUBLISHED, so an unpublished one '
+      + 'leaves your own staff unnamed on every other duty.',
+    ask:
+      'Open your department\'s roster and press Publish for the coming week — a week '
+      + 'before it starts. Drafting it is not publishing it.',
+    roles: ROSTER_PUBLISHER_ROLES,
+    rosterCategory: null,
+    delegation: {
+      appeal:
+        'Where somebody else drafts your department\'s roster, the figure against your '
+        + 'name is about the publishing step rather than the typing. Ask them to hand it '
+        + 'to you in time to publish a week ahead, and publish it even if a line or two '
+        + 'is still to be confirmed — a published roster with one gap is read by every '
+        + 'downstream screen, and a complete draft is read by none of them.',
+      short:
+        'If somebody else drafts it, ask for it in time to publish a week ahead — and '
+        + 'publish it with a gap rather than hold a complete draft.',
+      attribution:
+        'This counts the publishing step, not the drafting. A department where the '
+        + 'roster is written by somebody else still shows the supervisor against it, '
+        + 'because publishing is what the rest of the hospital can see.',
+    },
+    steps: [
+      'Open Dashboard → Roster and choose your department.',
+      'Fill the week that starts a week from now. Rows save as DRAFT as you type.',
+      'Press Publish. THIS IS THE STEP THAT COUNTS — draft rows are invisible to the '
+      + 'on-duty lists, the meal counts, the booking auto-assign and this report.',
+      'Publish a week before the period begins. Publishing on the morning it starts is '
+      + 'recorded as late, because by then nobody could plan around it.',
+      'Changing a published roster is normal and is not counted against you: the figure '
+      + 'uses the FIRST publication for the period, so a later correction never makes '
+      + 'an on-time roster look late.',
+    ],
+  },
 };
 
 export const DUTY_KEYS: DutyKey[] = [
@@ -621,6 +724,7 @@ export const DUTY_KEYS: DutyKey[] = [
   'PACU_ADMISSION',
   'PACU_DISCHARGE',
   'CASE_AVAILABILITY',
+  'ROSTER_SUBMISSION',
 ];
 
 export function isDutyKey(v: unknown): v is DutyKey {

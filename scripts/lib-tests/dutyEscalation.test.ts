@@ -197,8 +197,21 @@ describe('the operation date and the day the work fell due are different', () =>
   });
 
   it('the collectors fill it in for all three duties', () => {
+    // Checked per collector rather than by counting `caseDay:` in the file.
+    // The count was a proxy for "none of the three was forgotten", and it
+    // broke the moment an unrelated duty set caseDay too — reporting a
+    // regression where there was none while still not telling us WHICH
+    // collector was missing it. Naming them does both jobs.
     const collect = codeOf('src/lib/dutyPerformance/collect.ts');
-    expect(collect.split('caseDay:').length - 1).toBe(3);
+    const bodyOf = (fn: string): string => {
+      const at = collect.indexOf(`async function ${fn}(`);
+      expect(at, fn).toBeGreaterThan(-1);
+      const next = collect.indexOf('async function ', at + 1);
+      return collect.slice(at, next === -1 ? undefined : next);
+    };
+    for (const fn of ['collectPreopReview', 'collectPacking', 'collectPrescriptionPacking']) {
+      expect(bodyOf(fn), fn).toContain('caseDay:');
+    }
   });
 });
 

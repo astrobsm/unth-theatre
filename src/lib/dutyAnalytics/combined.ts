@@ -163,9 +163,23 @@ export function recommend(lines: DutyLine[], casesInPeriod: number): Recommendat
         duty: l.key,
         kind: 'act',
         finding: `${l.label}: not one of ${l.due} was recorded as done.`,
-        action: `Before treating this as ${l.owner.toLowerCase()} not working, confirm the `
-          + 'screen they complete it on is saving. A step that is done but never recorded is '
-          + 'indistinguishable from one that never happened, and it is the commoner of the two.',
+        // The roster is the one duty where a nil figure has a known, specific
+        // and extremely common cause that is NEITHER a broken screen nor a
+        // department that did no work: a roster typed in full and left in
+        // DRAFT. Nothing downstream reads a draft, so the department is
+        // certain it submitted and every other screen in the hospital is
+        // certain it did not. Sending the generic "check the screen is
+        // saving" here points management at the wrong thing entirely.
+        action: l.key === 'ROSTER_SUBMISSION'
+          ? 'Before treating this as rosters not being written, check whether they were '
+            + 'written and left in DRAFT. Publishing is a separate button, nothing outside '
+            + 'the roster screen reads a draft, and a department that typed a full roster is '
+            + 'certain it submitted one. Note also that this figure is upstream of several '
+            + 'others on this report: unnamed work elsewhere is often an unpublished roster '
+            + 'rather than an unknown member of staff.'
+          : `Before treating this as ${l.owner.toLowerCase()} not working, confirm the `
+            + 'screen they complete it on is saving. A step that is done but never recorded is '
+            + 'indistinguishable from one that never happened, and it is the commoner of the two.',
       });
     }
   }

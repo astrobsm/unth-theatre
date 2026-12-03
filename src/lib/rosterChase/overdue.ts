@@ -168,6 +168,62 @@ export function prettyDay(day: string): string {
   return `${DAYS[t.getUTCDay()]} ${t.getUTCDate()} ${MONTHS[t.getUTCMonth()]} ${t.getUTCFullYear()}`;
 }
 
+/** A week, with the day its roster was due. */
+export interface RosterDeadline extends RosterPeriod {
+  /** YYYY-MM-DD. When the roster for this week had to be published. */
+  due: string;
+}
+
+/**
+ * The weeks whose roster DEADLINE falls inside [from, to] and has passed.
+ *
+ * ── WHY THE DEADLINE AND NOT THE PERIOD ───────────────────────────────────
+ *
+ * This duty is performed a week before the week it describes, so a report on
+ * November has to grade the publishing that HAPPENED in November — which is
+ * the rosters for the first week of December. Selecting the weeks the window
+ * covers instead would hold November responsible for a deadline that fell in
+ * October, and would grade the same department twice at either end of two
+ * adjacent windows.
+ *
+ * Because of that the walk runs FORWARD of the window: a deadline on the last
+ * day of the window belongs to a week starting ROSTER_DUE_DAYS_BEFORE days
+ * later. Getting this backwards yields an empty list rather than a wrong one,
+ * which is how it was caught.
+ *
+ * A week whose deadline has not passed yet is left out. It is not a failure
+ * not to have done something that is not yet due, and including it would make
+ * every department's figure worse by one every week.
+ */
+export function deadlinesInWindow(
+  from: string,
+  to: string,
+  today?: string,
+): RosterDeadline[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return [];
+  if (from > to) return [];
+  const now = today ?? watToday();
+
+  const out: RosterDeadline[] = [];
+  // One week past `to` is the latest week whose deadline could land inside the
+  // window; weekStartOf pulls the first candidate back to its own Monday so a
+  // window beginning mid-week does not skip that week.
+  const lastCandidate = shift(to, ROSTER_DUE_DAYS_BEFORE);
+  let cursor = weekStartOf(shift(from, ROSTER_DUE_DAYS_BEFORE));
+
+  // Bounded: a window is capped upstream, and a runaway loop in a report is
+  // worse than a short answer.
+  for (let i = 0; i < 400 && cursor <= lastCandidate; i += 1) {
+    const w = weekPeriod(cursor);
+    if (!w) break;
+    const due = dueDay(w);
+    // Both tests every week, rather than trusting the bounds of the walk.
+    if (due >= from && due <= to && due < now) out.push({ ...w, due });
+    cursor = shift(cursor, 7);
+  }
+  return out;
+}
+
 export interface PublicationFact {
   /** When it was published, as a WAT calendar day. */
   publishedDay: string;
