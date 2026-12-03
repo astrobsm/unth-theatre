@@ -3,6 +3,7 @@
 import Link from 'next/link';
 
 import { useState, useEffect, useCallback } from 'react';
+import DutyAnalyticsTab from '@/components/research/DutyAnalyticsTab';
 import { installPdfTextGuard } from '@/lib/pdfSafeText';
 import { useSession } from 'next-auth/react';
 import dynamic from 'next/dynamic';
@@ -10,7 +11,7 @@ import {
   FlaskConical, Filter, RefreshCw, Download, BarChart3, Activity,
   Users, AlertTriangle, Layers, Database, Sigma, Play, Plus, Trash2,
   FileSpreadsheet, FileText, ClipboardList,
-  Stethoscope,
+  Stethoscope, ClipboardCheck,
 } from 'lucide-react';
 import { exportToExcel, exportToCSV, exportMultiSheetExcel } from '@/lib/exportUtils';
 import { readJson } from '@/lib/http/readJson';
@@ -115,7 +116,7 @@ function StatRow({ name, s }: { name: string; s: any }) {
 
 export default function ResearchPage() {
   const { data: session } = useSession();
-  const [tab, setTab] = useState<'dashboard' | 'query' | 'engine' | 'logbook' | 'access'>('dashboard');
+  const [tab, setTab] = useState<'dashboard' | 'duties' | 'query' | 'engine' | 'logbook' | 'access'>('dashboard');
 
   // -------- Shared filters --------
   const [meta, setMeta] = useState<any>({ specialties: [], units: [], theatres: [], surgeons: [], anaesthetists: [] });
@@ -472,6 +473,16 @@ export default function ResearchPage() {
         >
           <BarChart3 className="w-4 h-4 inline mr-1.5" />Analytics Dashboard
         </button>
+        {/* Every duty over a period, with the cases that ran as the
+            denominator. The duty performance board answers one duty at a
+            time, which is right for chasing a department and wrong for
+            asking where the theatre is losing. */}
+        <button
+          onClick={() => setTab('duties')}
+          className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === 'duties' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+        >
+          <ClipboardCheck className="w-4 h-4 inline mr-1.5" />Duty Performance
+        </button>
         <button
           onClick={() => setTab('query')}
           className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === 'query' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
@@ -529,6 +540,7 @@ export default function ResearchPage() {
       {/* The full catalogue, the modern tests, and the report. The Query
           Builder above keeps its thirteen headline fields for the quick
           questions; this is where the other 196 variables live. */}
+      {tab === 'duties' && <DutyAnalyticsTab />}
       {tab === 'engine' && <AdvancedAnalysis />}
 
       {tab === 'logbook' && <CollegeLogbook />}
