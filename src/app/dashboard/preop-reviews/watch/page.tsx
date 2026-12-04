@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { whatsappLink } from '@/lib/whatsapp';
 import { requestFix } from '@/lib/geo/requestFix';
+import PatientAbsentNotice, { type AbsentWhere } from '@/components/preop/PatientAbsentNotice';
 import { useReturnHere } from '@/lib/navigation/useReturnHere';
 import { GRADE_LABEL, REVIEWER_SOURCE_LABEL, type ReviewerGrade, type ReviewerSource } from '@/lib/anaesthesia/expectedReviewers';
 
@@ -37,14 +38,9 @@ import { GRADE_LABEL, REVIEWER_SOURCE_LABEL, type ReviewerGrade, type ReviewerSo
  * produces exactly the same reading as a doctor who was not there, and a
  * board that scored it would be scoring the building's walls.
  */
-interface Where {
-  hasFix: boolean;
-  verdict: string;
-  label: string;
-  sentence: string;
-  mapUrl: string | null;
-  corroborated: boolean;
-}
+// The location summary shape lives with the notice that renders it, so the
+// board and the reviews page cannot disagree about what a fix means.
+type Where = AbsentWhere;
 
 interface Case {
   surgeryId: string;
@@ -127,8 +123,14 @@ const SOURCE: Record<string, { label: string; cls: string }> = {
   none: { label: 'No anaesthetist named', cls: 'text-red-700 font-semibold' },
 };
 
+// Enugu, whatever the reading device is set to. Without the zone this
+// rendered in the BROWSER's timezone -- right by luck on a theatre machine,
+// wrong on a handset that is not set to WAT. These are deadlines and
+// attendance times, so an hour's drift is an argument waiting to happen.
 const clock = (iso: string) =>
-  new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  new Date(iso).toLocaleTimeString('en-GB', {
+    hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos',
+  });
 
 export default function PreopWatchPage() {
   const returnHere = useReturnHere();
@@ -742,39 +744,19 @@ export default function PreopWatchPage() {
 
                       {/* Attended, and the bed was empty. Said at the same
                           weight as a review, because for the person who walked
-                          there it is the same amount of work. */}
+                          there it is the same amount of work. Rendered by the
+                          shared notice so this board and the Pre-Operative
+                          Reviews page describe one visit in one set of words. */}
                       {c.patientAbsentAt && !c.reviewedAt && (
-                        <div className="mt-1 rounded-lg border border-purple-200 bg-purple-50 p-2">
-                          <p className="text-sm font-medium text-purple-900">
-                            Patient not in the ward at {clock(c.patientAbsentAt)}
-                            {c.patientAbsentByName ? ` — ${c.patientAbsentByName} attended` : ''}
-                          </p>
-                          {c.patientAbsentReason && (
-                            <p className="text-sm text-purple-900">{c.patientAbsentReason}</p>
-                          )}
-                          {c.patientAbsentWhere && (
-                            <p className="mt-0.5 text-xs text-purple-700">
-                              {c.patientAbsentWhere.sentence}
-                              {c.patientAbsentWhere.mapUrl && (
-                                <>
-                                  {' '}
-                                  <a
-                                    href={c.patientAbsentWhere.mapUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="font-medium underline"
-                                  >
-                                    See it on a map
-                                  </a>
-                                </>
-                              )}
-                            </p>
-                          )}
-                          <p className="mt-1 text-xs text-purple-800">
-                            Still unreviewed: the patient has not been seen. The surgical team
-                            has been asked to produce them or to declare it a day case.
-                          </p>
-                        </div>
+                        <PatientAbsentNotice
+                          className="mt-1"
+                          record={{
+                            patientAbsentAt: c.patientAbsentAt,
+                            patientAbsentByName: c.patientAbsentByName,
+                            patientAbsentReason: c.patientAbsentReason,
+                            patientAbsentWhere: c.patientAbsentWhere,
+                          }}
+                        />
                       )}
 
                       {/* The hand-off, kept on screen rather than fired once.

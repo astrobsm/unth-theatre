@@ -7,6 +7,9 @@ import toast from 'react-hot-toast';
 import { groupCasesBySubspecialty } from '@/lib/anaesthesia/caseGrouping';
 import { useReturnHere } from '@/lib/navigation/useReturnHere';
 import DayCaseFlag from '@/components/DayCaseFlag';
+import PatientAbsentNotice, {
+  type PatientAbsentRecord, absentClock,
+} from '@/components/preop/PatientAbsentNotice';
 import { 
   ClipboardList, 
   UserCheck, 
@@ -23,7 +26,9 @@ import {
   Trash2,
   CalendarDays,
   Building2,
-  FilePlus2
+  FilePlus2,
+  UserX,
+  X
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -92,6 +97,27 @@ export default function PreOpReviewsPage() {
   const [exporting, setExporting] = useState(false);
   const [exportNote, setExportNote] = useState('');
 
+  /**
+   * Cases where an anaesthetist attended and the patient was not in the ward.
+   *
+   * WHY THIS IS FETCHED SEPARATELY. /api/surgeries answers "what is booked"
+   * and is read by half the application; widening it to carry review-watch
+   * evidence would push this one screen's needs into every other caller. The
+   * review watch board already assembles exactly this for a given day, for
+   * any signed-in user, so it is asked rather than rebuilt.
+   *
+   * A failure here is deliberately silent. The absence note is additional
+   * information about why a case has no review; it is not the list itself,
+   * and a watch board that is briefly unavailable must not blank the booked
+   * surgeries the morning team came here to read.
+   */
+  const [absentBySurgeryId, setAbsentBySurgeryId] =
+    useState<Map<string, PatientAbsentRecord>>(new Map());
+  /** The documentation the user asked to see, if any. */
+  const [absentOpen, setAbsentOpen] = useState<
+    { record: PatientAbsentRecord; patientName: string; procedure: string } | null
+  >(null);
+
   useEffect(() => {
     fetchPageData();
     // Auto-refresh every 30 seconds for cross-device sync
@@ -101,7 +127,40 @@ export default function PreOpReviewsPage() {
   }, [statusFilter, dateFilter]);
 
   const fetchPageData = async () => {
-    await Promise.all([fetchReviews(), fetchBookedSurgeries()]);
+    await Promise.all([fetchReviews(), fetchBookedSurgeries(), fetchAbsentVisits()]);
+  };
+
+  /**
+   * The ward visits that found no patient, for the day on screen.
+   *
+   * Keyed by surgeryId so the table can ask about one case without scanning.
+   */
+  const fetchAbsentVisits = async () => {
+    try {
+      if (!dateFilter) {
+        setAbsentBySurgeryId(new Map());
+        return;
+      }
+      const res = await fetch(`/api/preop-reviews/watch?day=${dateFilter}`);
+      if (!res.ok) return; // Silent: see the note on absentBySurgeryId.
+      const board = await res.json();
+      const next = new Map<string, PatientAbsentRecord>();
+      (Array.isArray(board?.cases) ? board.cases : []).forEach((c: any) => {
+        // A case that was later reviewed is NOT flagged: the patient has since
+        // been seen, and leaving the notice up would have the morning team
+        // chasing a ward for somebody already assessed.
+        if (!c?.patientAbsentAt || c?.reviewedAt) return;
+        next.set(String(c.surgeryId), {
+          patientAbsentAt: c.patientAbsentAt,
+          patientAbsentByName: c.patientAbsentByName ?? null,
+          patientAbsentReason: c.patientAbsentReason ?? null,
+          patientAbsentWhere: c.patientAbsentWhere ?? null,
+        });
+      });
+      setAbsentBySurgeryId(next);
+    } catch {
+      // Deliberately swallowed. The booked list must still render.
+    }
   };
 
   const fetchReviews = async () => {
@@ -604,6 +663,16 @@ export default function PreOpReviewsPage() {
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                       <div>{surgery.patient?.name || '—'}</div>
                       {surgery.isDayCase && <DayCaseFlag className="mt-1" />}
+                      {/* The anaesthetist walked to the ward and the bed was
+                          empty. Said on the row itself, because this is the
+                          column somebody scans when they are working out why
+                          a case has no review against it. */}
+                      {absentBySurgeryId.has(surgery.id) && (
+                        <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-purple-100 px-2 py-0.5 text-xs font-semibold text-purple-900">
+                          <UserX className="h-3 w-3" aria-hidden="true" />
+                          Patient not available for review
+                        </span>
+                      )}
                       {surgery.patient?.folderNumber && (
                         <div className="text-xs text-gray-500">{surgery.patient.folderNumber}</div>
                       )}
@@ -621,11 +690,35 @@ export default function PreOpReviewsPage() {
                           ? 'inline-flex items-center gap-2 rounded-md bg-amber-600 px-3 py-2 text-white hover:bg-amber-700'
                           : 'inline-flex items-center gap-2 rounded-md bg-indigo-600 px-3 py-2 text-white hover:bg-indigo-700';
 
+                        const absent = absentBySurgeryId.get(surgery.id);
+
                         return (
-                          <Link href={returnHere(href)} className={buttonClass}>
-                            <FilePlus2 className="h-4 w-4" />
-                            {label}
-                          </Link>
+                          <div className="flex flex-col items-end gap-2">
+                            {/* The documentation, one tap away. It is shown
+                                BESIDE the review button and never instead of
+                                it: the patient still has to be seen, and a row
+                                that offered only the explanation would read as
+                                though the case were settled. */}
+                            {absent && (
+                              <button
+                                type="button"
+                                onClick={() => setAbsentOpen({
+                                  record: absent,
+                                  patientName: surgery.patient?.name || 'This patient',
+                                  procedure: surgery.procedureName,
+                                })}
+                                className="inline-flex items-center gap-2 rounded-md border border-purple-300 bg-purple-50 px-3 py-2 text-purple-900 hover:bg-purple-100"
+                                title={`Recorded at ${absentClock(absent.patientAbsentAt)}`}
+                              >
+                                <UserX className="h-4 w-4" />
+                                See what the anaesthetist recorded
+                              </button>
+                            )}
+                            <Link href={returnHere(href)} className={buttonClass}>
+                              <FilePlus2 className="h-4 w-4" />
+                              {label}
+                            </Link>
+                          </div>
                         );
                       })()}
                     </td>
@@ -1065,6 +1158,68 @@ export default function PreOpReviewsPage() {
                   <Syringe className="w-4 h-4" />
                 )}
                 Reject &amp; Submit Corrected Prescription
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── What the anaesthetist recorded ────────────────────────────────
+          A dialog rather than an expanding row: this is read while standing
+          at a list, often on a phone, and an inline panel pushes every case
+          below it down the screen just as somebody is reading them.
+
+          It states plainly that the case is still unreviewed. The commonest
+          way this screen could do harm is by letting an explanation be
+          mistaken for an assessment. */}
+      {absentOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="absent-dialog-title"
+          onClick={() => setAbsentOpen(null)}
+        >
+          <div
+            className="max-h-[85vh] w-full overflow-y-auto rounded-t-2xl bg-white shadow-xl sm:max-w-lg sm:rounded-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between border-b border-gray-200 px-5 py-4">
+              <div>
+                <h3 id="absent-dialog-title" className="text-base font-semibold text-gray-900">
+                  Patient not available for review
+                </h3>
+                <p className="mt-0.5 text-sm text-gray-600">
+                  {absentOpen.patientName} — {absentOpen.procedure}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAbsentOpen(null)}
+                className="rounded-md p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="px-5 py-4">
+              <PatientAbsentNotice record={absentOpen.record} withDate />
+
+              <p className="mt-3 text-xs text-gray-600">
+                This is a record of attendance, not a review. Nobody can be declared fit for
+                anaesthesia unheard and unexamined, so the case remains on the list with no
+                review against it until the patient is seen.
+              </p>
+            </div>
+
+            <div className="flex justify-end border-t border-gray-200 px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setAbsentOpen(null)}
+                className="rounded-md bg-gray-100 px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-200"
+              >
+                Close
               </button>
             </div>
           </div>
