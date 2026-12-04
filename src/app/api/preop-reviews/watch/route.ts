@@ -46,6 +46,11 @@ import {
   buildPatientAbsentMessage,
   buildPatientAbsentNotice,
 } from '@/lib/anaesthesia/patientAbsentMessage';
+import { roleAllowed } from '@/lib/roleGroups';
+import {
+  ABSENCE_ANSWERS, absenceAnswerOption, absenceAnswerProblem, answerFlagsDayCase,
+  describeAbsenceAnswer,
+} from '@/lib/anaesthesia/absenceAnswer';
 import {
   reviewWatchState, handbackDeadline, reviewDeadline, bookedTooLateToReview,
   type ReviewWatchInput,
@@ -112,6 +117,32 @@ const MAY_BRIEF_HOD = [
  * will then be refused.
  */
 const MAY_ASSIGN_HOD = ['ADMIN'];
+
+/**
+ * Who may answer "where is this patient?".
+ *
+ * THE PEOPLE THE QUESTION IS ACTUALLY PUT TO. The message goes to whoever
+ * booked the case and the surgeon on it, so those are the people who must be
+ * able to answer it; the ward sister is here because she is very often the
+ * only person who knows where a patient has been taken, and making her relay
+ * it through a consultant is how an answer takes until morning.
+ *
+ * ANAESTHETISTS ARE DELIBERATELY NOT ON THIS LIST, including the one who
+ * recorded the absence. They asked the question. A screen that let the asker
+ * answer it would let a case be flagged a day case by the only party with an
+ * interest in not making a second journey -- and "it was a day case" is the
+ * answer that stops anybody being sent to the ward again.
+ */
+// Gated with roleAllowed, NOT list.includes: a plain includes cannot see
+// ROLE_INHERITS, so a Head of Surgery -- who inherits CONSULTANT_SURGEON --
+// would be locked out of answering a question put to their own firm, with
+// nothing on the screen to say why. The guard in houseOfficerAccess.test.ts
+// caught exactly that here.
+const MAY_ANSWER_ABSENCE = [
+  'SURGEON', 'CONSULTANT_SURGEON', 'HEAD_OF_SURGERY',
+  'WARD_NURSE_IN_CHARGE',
+  'ADMIN', 'SYSTEM_ADMINISTRATOR', 'THEATRE_MANAGER',
+];
 
 const WATCHED = ['SCHEDULED', 'IN_HOLDING_AREA', 'READY_FOR_THEATRE'] as const;
 
@@ -269,6 +300,10 @@ async function boardFor(day: string, now: Date, viewerId: string) {
             unavailableReason: a.patientAbsentLocationUnavailable,
           }, 'The ward visit was recorded')
           : null,
+        absenceAnswer: a?.absenceAnswer ?? null,
+        absenceAnswerDetail: a?.absenceAnswerDetail ?? null,
+        absenceAnsweredAt: a?.absenceAnsweredAt ?? null,
+        absenceAnsweredByName: a?.absenceAnsweredByName ?? null,
         handedBackAt: a?.handedBackAt ?? null,
         handedBackReason: a?.handedBackReason ?? null,
         reassignedToName: a?.reassignedToName ?? null,
@@ -308,6 +343,7 @@ export async function GET(request: NextRequest) {
       canReassign: MAY_REASSIGN.includes(session.user.role),
       canChase: MAY_CHASE.includes(session.user.role),
       canRecordAbsence: MAY_RECORD_ABSENCE.includes(session.user.role),
+      canAnswerAbsence: roleAllowed(session.user.role, MAY_ANSWER_ABSENCE),
       canBriefHod: MAY_BRIEF_HOD.includes(session.user.role),
       canAssignHod: MAY_ASSIGN_HOD.includes(session.user.role),
       cases,
@@ -743,6 +779,135 @@ export async function POST(request: NextRequest) {
         : `Recorded against the case, and ${people.map((p) => p.name).join(' and ')} `
           + `${people.length === 1 ? 'has' : 'have'} been told on the ORM. `
           + 'This case is NOT marked reviewed — the patient still has to be seen.',
+    });
+  }
+
+  // ── The surgical team answers "where is this patient?" ────────────────
+  //
+  // The question was asked by somebody who walked to a ward and found an
+  // empty bed. Answering it here, rather than on WhatsApp, is the whole
+  // point: the morning team reads the case, not the registrar's phone.
+  if (action === 'absence-answer') {
+    if (!roleAllowed(session.user.role, MAY_ANSWER_ABSENCE)) {
+      return NextResponse.json(
+        { error: 'This is the surgical team’s answer to give — the team that booked '
+          + 'the case, the surgeon on it, or the ward sister.' },
+        { status: 403 },
+      );
+    }
+
+    const answer = typeof body.answer === 'string' ? body.answer : '';
+    const detail = typeof body.detail === 'string' ? body.detail : '';
+
+    // Validated with the same function the button uses, so the screen and the
+    // server cannot disagree about what counts as an answer.
+    const problem = absenceAnswerProblem(answer, detail);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+
+    const assignment = await prisma.preopReviewAssignment.findUnique({
+      where: { surgeryId },
+      select: { patientAbsentAt: true, patientAbsentById: true, patientAbsentByName: true },
+    });
+
+    // Nobody has asked. Answering an unasked question would put "it is a day
+    // case" against a case no anaesthetist has been unable to find, which is
+    // a booking change made through the wrong door.
+    if (!assignment?.patientAbsentAt) {
+      return NextResponse.json({
+        error: 'No one has reported this patient missing from the ward, so there is '
+          + 'nothing to answer here. Change the booking itself if the case was listed '
+          + 'wrongly.',
+      }, { status: 409 });
+    }
+
+    const existingReview = await prisma.preOperativeAnestheticReview.findUnique({
+      where: { surgeryId },
+      select: { id: true, anesthetistName: true },
+    });
+    if (existingReview) {
+      return NextResponse.json({
+        error: `This case has since been reviewed by `
+          + `${existingReview.anesthetistName || 'an anaesthetist'}. The patient has been `
+          + 'found and seen, so there is nothing left to answer.',
+      }, { status: 409 });
+    }
+
+    const option = absenceAnswerOption(answer)!;
+    const now = new Date();
+    const flagsDayCase = answerFlagsDayCase(answer);
+
+    // One transaction: the answer and the consequence it carries. A day case
+    // recorded without the flag being set would send the next anaesthetist to
+    // the same empty bed, which is the exact failure this is here to end.
+    await prisma.$transaction(async (tx) => {
+      await tx.preopReviewAssignment.update({
+        where: { surgeryId },
+        data: {
+          absenceAnswer: answer,
+          absenceAnswerDetail: tidyReason(detail, 500) || null,
+          absenceAnsweredAt: now,
+          absenceAnsweredById: session.user.id,
+          absenceAnsweredByName: session.user.name || null,
+        },
+      });
+      if (flagsDayCase) {
+        await tx.surgery.update({
+          where: { id: surgeryId },
+          // isDayCase only: admissionType lives on the schedule DRAFT, which
+          // is the plan a case was built from, not the booked surgery. The
+          // booked record carries the one boolean every screen reads.
+          data: { isDayCase: true },
+        });
+      }
+    });
+
+    // Tell whoever made the journey. They asked the question and would
+    // otherwise find out by opening the board again on the off chance.
+    if (assignment.patientAbsentById) {
+      await prisma.notification.create({
+        data: {
+          userId: assignment.patientAbsentById,
+          type: 'PREOP_REVIEW_ABSENCE_ANSWERED',
+          title: flagsDayCase
+            ? 'Answered: it is a day case'
+            : 'Answered: where the patient is',
+          message: describeAbsenceAnswer(answer, detail, session.user.name || null)
+            + (flagsDayCase
+              ? ' The case is now flagged as a day case; the review belongs in the '
+                + 'holding area before the start.'
+              : ' The case is still unreviewed.'),
+          link: '/dashboard/preop-reviews/watch',
+        },
+      }).catch(() => undefined);
+    }
+
+    await prisma.auditLog.create({
+      data: {
+        userId: session.user.id,
+        action: 'PREOP_REVIEW_ABSENCE_ANSWERED',
+        tableName: 'preop_review_assignments',
+        recordId: surgeryId,
+        changes: JSON.stringify({
+          answer,
+          detail,
+          answeredAt: now.toISOString(),
+          flaggedDayCase: flagsDayCase,
+          askedBy: assignment.patientAbsentByName,
+        }),
+      },
+    }).catch(() => undefined);
+
+    return NextResponse.json({
+      ok: true,
+      answer,
+      answeredAt: now,
+      flaggedDayCase: flagsDayCase,
+      message: flagsDayCase
+        ? 'Recorded. The case is now flagged as a day case, so nobody will be sent to a '
+          + 'ward for it again, and the review will be done in the holding area before '
+          + 'the start.'
+        : `Recorded against the case, and ${assignment.patientAbsentByName || 'the '
+          + 'anaesthetist'} has been told. ${option.whatHappensNext}`,
     });
   }
 

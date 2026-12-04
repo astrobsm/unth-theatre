@@ -9,7 +9,9 @@ import { useReturnHere } from '@/lib/navigation/useReturnHere';
 import DayCaseFlag from '@/components/DayCaseFlag';
 import PatientAbsentNotice, {
   type PatientAbsentRecord, absentClock,
+  type AbsenceAnswerRecord,
 } from '@/components/preop/PatientAbsentNotice';
+import AbsenceAnswerForm from '@/components/preop/AbsenceAnswerForm';
 import { 
   ClipboardList, 
   UserCheck, 
@@ -112,10 +114,17 @@ export default function PreOpReviewsPage() {
    * surgeries the morning team came here to read.
    */
   const [absentBySurgeryId, setAbsentBySurgeryId] =
-    useState<Map<string, PatientAbsentRecord>>(new Map());
+    useState<Map<string, PatientAbsentRecord & { answer: AbsenceAnswerRecord }>>(new Map());
+  /** Whether this user is one of the people the question is put to. */
+  const [canAnswerAbsence, setCanAnswerAbsence] = useState(false);
   /** The documentation the user asked to see, if any. */
   const [absentOpen, setAbsentOpen] = useState<
-    { record: PatientAbsentRecord; patientName: string; procedure: string } | null
+    {
+      surgeryId: string;
+      record: PatientAbsentRecord & { answer: AbsenceAnswerRecord };
+      patientName: string;
+      procedure: string;
+    } | null
   >(null);
 
   useEffect(() => {
@@ -144,7 +153,8 @@ export default function PreOpReviewsPage() {
       const res = await fetch(`/api/preop-reviews/watch?day=${dateFilter}`);
       if (!res.ok) return; // Silent: see the note on absentBySurgeryId.
       const board = await res.json();
-      const next = new Map<string, PatientAbsentRecord>();
+      setCanAnswerAbsence(Boolean(board?.canAnswerAbsence));
+      const next = new Map<string, PatientAbsentRecord & { answer: AbsenceAnswerRecord }>();
       (Array.isArray(board?.cases) ? board.cases : []).forEach((c: any) => {
         // A case that was later reviewed is NOT flagged: the patient has since
         // been seen, and leaving the notice up would have the morning team
@@ -155,6 +165,12 @@ export default function PreOpReviewsPage() {
           patientAbsentByName: c.patientAbsentByName ?? null,
           patientAbsentReason: c.patientAbsentReason ?? null,
           patientAbsentWhere: c.patientAbsentWhere ?? null,
+          answer: {
+            absenceAnswer: c.absenceAnswer ?? null,
+            absenceAnswerDetail: c.absenceAnswerDetail ?? null,
+            absenceAnsweredAt: c.absenceAnsweredAt ?? null,
+            absenceAnsweredByName: c.absenceAnsweredByName ?? null,
+          },
         });
       });
       setAbsentBySurgeryId(next);
@@ -671,6 +687,12 @@ export default function PreOpReviewsPage() {
                         <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-purple-100 px-2 py-0.5 text-xs font-semibold text-purple-900">
                           <UserX className="h-3 w-3" aria-hidden="true" />
                           Patient not available for review
+                          {/* Answered or not, on the row itself: the morning
+                              team's next move is different depending, and
+                              opening every case to find out is not a triage. */}
+                          {absentBySurgeryId.get(surgery.id)?.answer?.absenceAnswer
+                            ? <span className="font-normal"> · answered</span>
+                            : <span className="font-normal"> · awaiting the team</span>}
                         </span>
                       )}
                       {surgery.patient?.folderNumber && (
@@ -703,6 +725,7 @@ export default function PreOpReviewsPage() {
                               <button
                                 type="button"
                                 onClick={() => setAbsentOpen({
+                                  surgeryId: surgery.id,
                                   record: absent,
                                   patientName: surgery.patient?.name || 'This patient',
                                   procedure: surgery.procedureName,
@@ -1204,7 +1227,24 @@ export default function PreOpReviewsPage() {
             </div>
 
             <div className="px-5 py-4">
-              <PatientAbsentNotice record={absentOpen.record} withDate />
+              <PatientAbsentNotice
+                record={absentOpen.record}
+                answer={absentOpen.record.answer}
+                withDate
+              />
+
+              {canAnswerAbsence && !absentOpen.record.answer?.absenceAnswer && (
+                <AbsenceAnswerForm
+                  className="mt-3"
+                  surgeryId={absentOpen.surgeryId}
+                  day={dateFilter}
+                  onAnswered={(m) => {
+                    toast.success(m);
+                    setAbsentOpen(null);
+                    fetchPageData();
+                  }}
+                />
+              )}
 
               <p className="mt-3 text-xs text-gray-600">
                 This is a record of attendance, not a review. Nobody can be declared fit for

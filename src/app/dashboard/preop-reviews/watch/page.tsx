@@ -27,6 +27,7 @@ import {
 import { whatsappLink } from '@/lib/whatsapp';
 import { requestFix } from '@/lib/geo/requestFix';
 import PatientAbsentNotice, { type AbsentWhere } from '@/components/preop/PatientAbsentNotice';
+import AbsenceAnswerForm from '@/components/preop/AbsenceAnswerForm';
 import { useReturnHere } from '@/lib/navigation/useReturnHere';
 import { GRADE_LABEL, REVIEWER_SOURCE_LABEL, type ReviewerGrade, type ReviewerSource } from '@/lib/anaesthesia/expectedReviewers';
 
@@ -65,6 +66,11 @@ interface Case {
   patientAbsentByName: string | null;
   patientAbsentReason: string | null;
   patientAbsentWhere: Where | null;
+  /** What the surgical team said when asked where the patient was. */
+  absenceAnswer: string | null;
+  absenceAnswerDetail: string | null;
+  absenceAnsweredAt: string | null;
+  absenceAnsweredByName: string | null;
   handedBackAt: string | null;
   handedBackReason: string | null;
   reassignedToName: string | null;
@@ -83,6 +89,7 @@ interface Board {
   canReassign: boolean;
   canChase?: boolean;
   canRecordAbsence?: boolean;
+  canAnswerAbsence: boolean;
   /** May write the whole day's unreviewed list to the head of department. */
   canBriefHod?: boolean;
   /** May name who holds the Head of Anaesthesia post. ADMIN only. */
@@ -748,15 +755,34 @@ export default function PreopWatchPage() {
                           shared notice so this board and the Pre-Operative
                           Reviews page describe one visit in one set of words. */}
                       {c.patientAbsentAt && !c.reviewedAt && (
-                        <PatientAbsentNotice
-                          className="mt-1"
-                          record={{
-                            patientAbsentAt: c.patientAbsentAt,
-                            patientAbsentByName: c.patientAbsentByName,
-                            patientAbsentReason: c.patientAbsentReason,
-                            patientAbsentWhere: c.patientAbsentWhere,
-                          }}
-                        />
+                        <>
+                          <PatientAbsentNotice
+                            className="mt-1"
+                            record={{
+                              patientAbsentAt: c.patientAbsentAt,
+                              patientAbsentByName: c.patientAbsentByName,
+                              patientAbsentReason: c.patientAbsentReason,
+                              patientAbsentWhere: c.patientAbsentWhere,
+                            }}
+                            answer={{
+                              absenceAnswer: c.absenceAnswer,
+                              absenceAnswerDetail: c.absenceAnswerDetail,
+                              absenceAnsweredAt: c.absenceAnsweredAt,
+                              absenceAnsweredByName: c.absenceAnsweredByName,
+                            }}
+                          />
+                          {/* Only to the team the question was put to, and
+                              only while it is unanswered. An answered case
+                              shows the answer above instead. */}
+                          {board.canAnswerAbsence && !c.absenceAnswer && (
+                            <AbsenceAnswerForm
+                              className="mt-2"
+                              surgeryId={c.surgeryId}
+                              day={day}
+                              onAnswered={(m) => { setNote(m); load(day); }}
+                            />
+                          )}
+                        </>
                       )}
 
                       {/* The hand-off, kept on screen rather than fired once.

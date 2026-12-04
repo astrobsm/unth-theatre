@@ -22,6 +22,8 @@
 // a junior colleague rather than a rule the department set.
 // ============================================================
 
+import { ABSENCE_ANSWERS } from './absenceAnswer';
+
 export interface PatientAbsentMessageInput {
   /** Who is being written to. */
   recipientName: string | null;
@@ -76,13 +78,20 @@ export function buildPatientAbsentMessage(input: PatientAbsentMessageInput): str
   lines.push('');
   lines.push('*One of three things is true, and only your team knows which:*');
   lines.push('');
-  lines.push('1. The patient is admitted but was elsewhere — please say where and when they will be back on the ward.');
-  lines.push('2. The patient has not been admitted — please admit them this evening so the review can be done before the list.');
-  lines.push('3. It is a day case — please say so, and the review will be arranged in the holding area before the start.');
+  // Generated from ABSENCE_ANSWERS rather than typed here, because the same
+  // three options are now buttons on the case in the ORM. Somebody replying to
+  // this message may instead press one of them, and two hand-written copies of
+  // one list is how the second option on the phone stops being the second
+  // option on the screen.
+  ABSENCE_ANSWERS.forEach((option, i) => {
+    lines.push(`${i + 1}. ${option.ask}`);
+  });
   lines.push('');
   lines.push(
-    'A reply with which one it is, is all that is needed. The visit has been recorded on '
-    + 'the ORM against this case, so the morning team can see why there is no review on it.',
+    'A reply with which one it is, is all that is needed — here, or by pressing the '
+    + 'same answer on the case in the ORM, which puts it where the morning team will '
+    + 'see it. The visit has been recorded against this case, so they can already see '
+    + 'why there is no review on it.',
   );
 
   return lines.join('\n');

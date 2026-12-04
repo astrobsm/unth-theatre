@@ -2214,6 +2214,29 @@ model PreopReviewAssignment {
   patientAbsentDistanceM           Int?
   patientAbsentLocationUnavailable String? // why there is no position
 
+  /// THE SURGICAL TEAM'S ANSWER TO "WHERE IS THIS PATIENT?"
+  ///
+  /// The absence above asks one question and only the surgical team can
+  /// answer it. Until this existed the question went out on WhatsApp and the
+  /// answer came back on WhatsApp -- to one handset, where the morning team
+  /// could not see it, so a case that had in fact been explained still read
+  /// as a case nobody had been near.
+  ///
+  /// One of ADMITTED_ELSEWHERE | NOT_ADMITTED | DAY_CASE, from
+  /// lib/anaesthesia/absenceAnswer.ts, which also generates the three options
+  /// in the message being replied to.
+  ///
+  /// ONLY DAY_CASE CHANGES ANYTHING ELSE. It sets isDayCase on the surgery,
+  /// because a day-case patient is never going to be on a ward the evening
+  /// before and sending somebody there again is asking for a journey that
+  /// cannot succeed. The other two are undertakings, and the case stays
+  /// unreviewed until a review actually exists.
+  absenceAnswer         String?
+  absenceAnswerDetail   String?   @db.Text
+  absenceAnsweredAt     DateTime?
+  absenceAnsweredById   String?
+  absenceAnsweredByName String?
+
   /// The HOD naming a replacement.
   reassignedToId   String?
   reassignedToName String?

@@ -20,11 +20,12 @@
 // fit for anaesthesia.
 // ============================================================
 
-import { MapPin, UserX } from 'lucide-react';
+import { MapPin, UserX, MessageSquareReply, CalendarClock } from 'lucide-react';
 
 // The clock lives in lib so it can be tested; see the note there on why
 // the timezone is spelled out rather than left to the browser.
 import { absentClock, absentStamp } from '@/lib/anaesthesia/absentClock';
+import { absenceAnswerOption } from '@/lib/anaesthesia/absenceAnswer';
 
 export { absentClock, absentStamp };
 
@@ -46,12 +47,29 @@ export interface PatientAbsentRecord {
   patientAbsentWhere: AbsentWhere | null;
 }
 
+/** The surgical team's reply, where one has been given. */
+export interface AbsenceAnswerRecord {
+  absenceAnswer: string | null;
+  absenceAnswerDetail: string | null;
+  absenceAnsweredAt: string | null;
+  absenceAnsweredByName: string | null;
+}
+
 export default function PatientAbsentNotice({
   record,
+  answer = null,
   className = '',
   withDate = false,
 }: {
   record: PatientAbsentRecord;
+  /**
+   * What the surgical team said when asked where the patient was.
+   *
+   * Rendered UNDER the visit rather than instead of it: the answer explains
+   * the empty bed, it does not undo the journey, and the morning team needs
+   * both halves to know what is actually going to happen.
+   */
+  answer?: AbsenceAnswerRecord | null;
   className?: string;
   /** Spell the day out too, where the reader may not know which day this is. */
   withDate?: boolean;
@@ -59,6 +77,10 @@ export default function PatientAbsentNotice({
   const when = withDate
     ? absentStamp(record.patientAbsentAt)
     : absentClock(record.patientAbsentAt);
+
+  // The option, looked up rather than re-described here, so the words under
+  // the answer are the words on the button that produced it.
+  const answered = absenceAnswerOption(answer?.absenceAnswer ?? null);
 
   return (
     <div className={`rounded-lg border border-purple-200 bg-purple-50 p-2 ${className}`}>
@@ -99,10 +121,36 @@ export default function PatientAbsentNotice({
         </p>
       )}
 
-      <p className="mt-1 text-xs text-purple-800">
-        Still unreviewed: the patient has not been seen. The surgical team has been asked to
-        produce them or to declare it a day case.
-      </p>
+      {/* Unanswered: say so plainly, because "asked and ignored" and "asked
+          and answered" are the same blank space otherwise. */}
+      {!answered && (
+        <p className="mt-1 text-xs text-purple-800">
+          Still unreviewed: the patient has not been seen. The surgical team has been asked to
+          produce them or to declare it a day case, and has not yet answered.
+        </p>
+      )}
+
+      {answered && (
+        <div className="mt-2 rounded-md border border-sky-200 bg-sky-50 p-2">
+          <p className="text-sm font-medium text-sky-900">
+            <MessageSquareReply className="mr-1 inline h-4 w-4" aria-hidden="true" />
+            {answered.label}
+            {answer?.absenceAnsweredByName ? ` — ${answer.absenceAnsweredByName}` : ''}
+            {answer?.absenceAnsweredAt
+              ? ` at ${withDate ? absentStamp(answer.absenceAnsweredAt) : absentClock(answer.absenceAnsweredAt)}`
+              : ''}
+          </p>
+          {answer?.absenceAnswerDetail && (
+            <p className="mt-0.5 whitespace-pre-wrap text-sm text-sky-900">
+              {answer.absenceAnswerDetail}
+            </p>
+          )}
+          <p className="mt-1 text-xs text-sky-800">
+            <CalendarClock className="mr-1 inline h-3 w-3" aria-hidden="true" />
+            {answered.whatHappensNext}
+          </p>
+        </div>
+      )}
     </div>
   );
 }
