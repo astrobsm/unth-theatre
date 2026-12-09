@@ -763,45 +763,26 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Patient not found" }, { status: 404 });
     }
 
-    // ── A booking the hospital cannot tell the patient about ──────────────
+    // ── The patient's contact number ──────────────────────────────────────
     //
-    // Enforced HERE rather than only on the registration form, because the
-    // register is filled in once and a number typed into it months ago may have
-    // been wrong all along. Booking is the moment the hospital takes on an
-    // obligation to this person — to tell them when it slips, when it moves,
-    // and that nobody but a ward nurse or the pharmacist may sell them a list —
-    // and an obligation with no way to reach them is not one that can be kept.
+    // OPTIONAL, AND NEVER A REASON TO REFUSE A BOOKING. A missing number used to
+    // block the case here; it no longer does — see the note on
+    // bookingContactDecision. Booking a patient and being able to reach them
+    // later are different obligations, and holding the first hostage to the
+    // second just meant real cases could not get onto the list.
     //
-    // The next of kin counts. Plenty of patients here have no phone of their
-    // own, and the number the family actually answers is the relative's.
-    //
-    // AN EMERGENCY IS NEVER HELD UP BY THIS. An unidentified trauma patient has
-    // no phone and no relative on file, and a booking screen that refuses to
-    // take them is a far worse failure than an untold patient. The emergency
-    // path may pass `noContactReason`, which does not suppress the problem — it
-    // records who decided it, so the ward can be asked for a number later.
-    // The decision itself is in lib/patients/contact.ts and is tested there.
-    // Kept out of this handler deliberately: a gate written inline here can
-    // only ever be checked by asserting that the `if` still looks the way
-    // somebody remembers, and that assertion passes just as happily when the
-    // condition has been neutered.
+    // The gap is still recorded, not swallowed. When there is no reachable
+    // number the decision comes back allowed-but-recorded, and we write that
+    // down (the booker's reason if they gave one, a standard note otherwise) so
+    // the ward can be asked for a number before the day rather than nobody
+    // noticing. The decision itself is in lib/patients/contact.ts and is tested
+    // there. Sending an actual message to a patient with no number is a
+    // different path and is still refused there — you cannot message nobody.
     const contactDecision = bookingContactDecision({
       patient,
       surgeryType,
       noContactReason: body?.noContactReason,
     });
-
-    if (!contactDecision.allow) {
-      return NextResponse.json({
-        error: contactDecision.refusal,
-        code: 'NO_PATIENT_CONTACT',
-        // So the form can put the cursor in the right box instead of making
-        // somebody hunt a long page for it.
-        field: 'phoneNumber',
-        patientId: patient.id,
-        mayOverride: contactDecision.mayOverride,
-      }, { status: 400 });
-    }
 
     if (contactDecision.recorded) {
       await prisma.auditLog.create({
@@ -815,7 +796,7 @@ export async function POST(request: NextRequest) {
             surgeryType,
           }),
         },
-      }).catch(() => { /* an emergency booking must not fail over its own log */ });
+      }).catch(() => { /* a booking must never fail over its own audit note */ });
     }
 
     // The same-day double-booking check used to sit here as a flat refusal. It

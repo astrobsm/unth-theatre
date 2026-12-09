@@ -467,16 +467,6 @@ export default function NewSurgeryPage() {
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailsMsg, setDetailsMsg] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
 
-  /**
-   * Can the hospital reach this patient at all?
-   *
-   * Owned by PatientContactRequired and lifted here so the submit button can
-   * refuse. Starts true so the button is not dead before a patient has even
-   * been chosen — the gate below already keeps the form inert until then, and
-   * two things disabling the same button for different reasons is how a form
-   * becomes impossible to diagnose.
-   */
-  const [contactReachable, setContactReachable] = useState(true);
   const selectedPatient = patients.find((p) => p.id === selectedPatientId);
 
   useEffect(() => {
@@ -1753,23 +1743,12 @@ export default function NewSurgeryPage() {
     setLoading(true);
     setError('');
 
-    // No way to reach the patient, no booking.
-    //
-    // Checked before anything else, and before the early-booking shortcut,
-    // because that shortcut exists to get a case onto the list with the bare
-    // essentials — and being able to tell the patient it has moved is one of
-    // them. The server refuses this too; this only saves a round trip and puts
-    // the message next to the box that fixes it.
-    if (!contactReachable) {
-      setLoading(false);
-      setError(
-        'This patient has no WhatsApp number on file. Add their number, or a next-of-kin '
-        + 'number if they have no phone, in Patient Information above — otherwise the '
-        + 'hospital has no way to tell them about a delay, a new date or a cancellation.',
-      );
-      document.getElementById('patientSearch')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
+    // The patient's WhatsApp number is OPTIONAL and does not stop a booking.
+    // It used to be checked here and refused — it no longer is. The contact box
+    // in Patient Information above still nudges for a number (green when there is
+    // one, amber when there is not), because being able to reach the patient is
+    // worth having; but a case with no number still books. The server records
+    // the gap so it can be chased before the day.
 
     // INPATIENT OR DAY CASE. Checked here, in JavaScript, and NOT with the
     // browser's `required` attribute.
@@ -3133,7 +3112,6 @@ ${pretty} — ${days} days from today.
                 phoneNumber={selectedPatient?.phoneNumber ?? null}
                 caregiverName={selectedPatient?.caregiverName ?? null}
                 caregiverPhone={selectedPatient?.caregiverPhone ?? null}
-                onReachableChange={setContactReachable}
                 onSaved={(patch) =>
                   setPatients((prev) =>
                     prev.map((x) => (x.id === selectedPatientId ? { ...x, ...patch } : x)))

@@ -136,14 +136,15 @@ export default function PatientContactRequired({
           <p className={`text-sm font-bold ${reachable ? 'text-green-900' : 'text-amber-900'}`}>
             {reachable
               ? `We can reach ${contact!.ownerLabel} on WhatsApp.`
-              : 'A WhatsApp number is needed before this case can be booked.'}
+              : 'A WhatsApp number is worth adding, but it is not required to book.'}
           </p>
           <p className={`mt-0.5 text-xs ${reachable ? 'text-green-800' : 'text-amber-800'}`}>
             {reachable
               ? 'They can be told about a delay, a change of date, and the safety notice about '
                 + 'people selling lists of items.'
-              : 'Without one the hospital cannot tell this patient about a delay, a new date, or '
-                + 'a cancellation. The next of kin’s number is fine if the patient has no phone.'}
+              : 'You can book this case without one. With a number, the hospital can tell this '
+                + 'patient about a delay, a new date or a cancellation — so add it now if you have '
+                + 'it. The next of kin’s number is fine if the patient has no phone.'}
           </p>
 
           <div className="mt-3 grid gap-3 sm:grid-cols-2">

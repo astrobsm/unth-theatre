@@ -119,47 +119,52 @@ export const NO_CONTACT_MESSAGE =
 
 export type BookingContactDecision =
   | { allow: true; recorded?: never }
-  /** Booked anyway, and WHY is kept, so a number can be chased later. */
-  | { allow: true; recorded: { reason: string } }
-  | { allow: false; refusal: string; mayOverride: boolean };
+  /** Booked without a reachable number, and WHY is kept so one can be chased later. */
+  | { allow: true; recorded: { reason: string } };
 
 /**
- * May this case be booked, given what is known about reaching the patient?
+ * What to record against a case booked with no reachable number, when nobody
+ * typed a specific reason. The booking still goes through — the number is
+ * optional — but the gap is written down so the ward can be asked for a number
+ * before the operation rather than nobody noticing until the day.
+ */
+export const NO_CONTACT_AT_BOOKING_NOTE =
+  'Booked without a patient contact number. The number is optional at booking — '
+  + 'ask the ward or the patient for one before surgery so they can be told about '
+  + 'a delay, a new date or a cancellation.';
+
+/**
+ * How this case should be booked, given what is known about reaching the patient.
  *
- * PURE, AND SEPARATE FROM THE ROUTE, because a decision embedded in an `if`
- * inside a 1600-line handler can only be tested by asserting that the `if` is
- * still written the way somebody remembers. That is not a test: wrapping the
- * condition in `false &&` leaves every such assertion passing while the gate is
- * gone. This returns a value, so the gate itself can be exercised.
+ * THE NUMBER IS OPTIONAL AND NEVER STOPS A BOOKING. A missing number used to
+ * refuse the case; it no longer does. Booking a patient and being able to reach
+ * them later are different obligations, and holding the first hostage to the
+ * second just meant real cases — an unaccompanied trauma patient, somebody whose
+ * number is being fetched from the ward — could not get onto the list at all.
  *
- * THE EMERGENCY CASE IS NOT AN EXEMPTION, IT IS A DIFFERENT OBLIGATION. An
- * unidentified trauma patient has no phone and no relative on file, and a
- * booking screen that refuses to take them is a far worse failure than an
- * untold patient. So an emergency may proceed — but only when somebody writes
- * down why, and that reason is recorded against the patient so the ward can be
- * asked for a number before the operation rather than after it.
+ * PURE, AND SEPARATE FROM THE ROUTE, because a rule embedded in an `if` inside a
+ * 1600-line handler can only be tested by asserting that the `if` still looks
+ * the way somebody remembers. This returns a value, so the behaviour — allow,
+ * and record the gap when there is one — can be exercised directly.
+ *
+ * It still records the gap. A booking with no number is allowed but not
+ * invisible: the reason (the one supplied, or a standard note) is kept so the
+ * missing number can be chased, which is the whole point of knowing it is
+ * missing. Sending an actual message to a patient with no number is a different
+ * matter and is still refused where it is attempted — you cannot message nobody.
  */
 export function bookingContactDecision(input: {
   patient: PatientContactInput;
-  /** ELECTIVE | URGENT | EMERGENCY. */
+  /** ELECTIVE | URGENT | EMERGENCY. Kept for the audit note; it no longer gates. */
   surgeryType: string;
-  /** Supplied by the emergency path when there is genuinely nobody to record. */
+  /** A specific reason, when the booker gave one (e.g. the emergency path). */
   noContactReason?: unknown;
 }): BookingContactDecision {
   if (isReachable(input.patient)) return { allow: true };
 
-  const isEmergency = String(input.surgeryType ?? '').toUpperCase() === 'EMERGENCY';
   const reason = typeof input.noContactReason === 'string' ? input.noContactReason.trim() : '';
-
-  if (isEmergency && reason) {
-    return { allow: true, recorded: { reason: reason.slice(0, 300) } };
-  }
-
   return {
-    allow: false,
-    refusal: NO_CONTACT_MESSAGE,
-    // Offered only where it is true, so it never reads as a way round a rule
-    // that has none.
-    mayOverride: isEmergency,
+    allow: true,
+    recorded: { reason: (reason || NO_CONTACT_AT_BOOKING_NOTE).slice(0, 300) },
   };
 }

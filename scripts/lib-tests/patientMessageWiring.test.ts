@@ -4,10 +4,10 @@
 // Every failure guarded here is invisible from the outside, which is why it is
 // pinned to the source rather than left to be noticed:
 //
-//   1. The booking form blocks a case with no number, and the API does not. A
-//      check that lives only in a browser is not a check — it is skipped by
-//      the offline queue, by a replayed request, and by anybody who has the
-//      endpoint.
+//   1. The patient's number is OPTIONAL at booking and never blocks a case —
+//      but a case booked without one must still record the gap, so a number can
+//      be chased before the day rather than nobody noticing. The form must not
+//      re-introduce a block, and the API must not refuse.
 //   2. The message is composed, wa.me opens, and the number resolves to
 //      nobody. WhatsApp reports no error, so the nurse believes the patient
 //      was told.
@@ -33,36 +33,33 @@ const button = read('src/components/PatientMessageButton.tsx');
 const contactField = read('src/components/PatientContactRequired.tsx');
 const publicLink = read('src/lib/patients/publicLink.ts');
 
-describe('a booking the hospital could not tell the patient about', () => {
-  it('is refused by the API, not only by the form', () => {
+describe('a booking with no number is allowed, but the gap is recorded', () => {
+  it('asks the decision and records the gap, and does NOT refuse', () => {
     // The decision itself lives in lib/patients/contact.ts and is exercised in
-    // patientContact.test.ts. All this has to establish is that the route
-    // ASKS and then HONOURS the answer — which is the part a source test can
-    // actually see.
+    // patientContact.test.ts. All this has to establish is that the route ASKS
+    // and records the answer, and no longer refuses on it.
     expect(surgeries).toContain('bookingContactDecision({');
-    expect(surgeries).toContain('if (!contactDecision.allow)');
-    expect(surgeries).toContain("code: 'NO_PATIENT_CONTACT'");
-    expect(surgeries).toContain('error: contactDecision.refusal');
-    // And records the emergency override rather than discarding it.
     expect(surgeries).toContain('if (contactDecision.recorded)');
+    expect(surgeries).toContain('contactDecision.recorded.reason');
+    // THE GUARANTEE, PINNED. No refusal path may come back: a missing number
+    // must never again stop a booking from the server.
+    expect(surgeries).not.toContain('if (!contactDecision.allow)');
+    expect(surgeries).not.toContain("code: 'NO_PATIENT_CONTACT'");
+    expect(surgeries).not.toContain('contactDecision.refusal');
   });
 
-  it('is refused by the form too, so nobody fills in a long page first', () => {
-    expect(bookingForm).toContain('contactReachable');
+  it('does not block the form either — the contact box only nudges', () => {
+    // The box is still there (green when reachable, amber when not), because a
+    // number is worth having; but it no longer gates the submit.
     expect(bookingForm).toContain('PatientContactRequired');
-    // Before the early-booking shortcut, which exists to get a case listed on
-    // the bare essentials — and being able to reach the patient is one.
-    const guard = bookingForm.indexOf('if (!contactReachable)');
-    const early = bookingForm.indexOf('if (bookingEarly)');
-    expect(guard).toBeGreaterThan(-1);
-    expect(early).toBeGreaterThan(-1);
-    expect(guard).toBeLessThan(early);
+    expect(bookingForm).not.toContain('if (!contactReachable)');
+    expect(bookingForm).not.toContain('contactReachable');
   });
 
-  it('never blocks an emergency outright', () => {
+  it('never blocks any booking for a missing number, and records it', () => {
     expect(surgeries).toContain('noContactReason: body?.noContactReason');
-    // And the override is recorded, so somebody can be asked for a number
-    // later rather than it quietly never existing.
+    // The gap is recorded, so somebody can be asked for a number later rather
+    // than it quietly never existing.
     expect(surgeries).toContain("action: 'BOOKED_WITHOUT_PATIENT_CONTACT'");
     expect(surgeries).toContain('contactDecision.recorded.reason');
   });

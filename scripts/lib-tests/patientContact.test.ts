@@ -5,12 +5,17 @@
 // up, the nurse sees it, and everyone involved believes a patient was told
 // their operation moved. Nobody finds out until the patient does not arrive.
 //
-// So "reachable" has to mean the same thing in the booking form that blocks the
-// case, in the API that refuses it, and in the button that sends the message —
-// which is why it is decided once, here.
+// So "reachable" has to mean the same thing in the booking form, in the API, and
+// in the button that sends the message — which is why it is decided once, here.
+//
+// NOTE ON BOOKING. The number is OPTIONAL at booking and never stops a case:
+// bookingContactDecision now always allows, and records the gap when there is
+// one. "Reachable" still gates the SEND path (NO_CONTACT_MESSAGE) — you cannot
+// message nobody — which is a different thing from being allowed to book.
 import { describe, it, expect } from 'vitest';
 import {
   patientContact, isReachable, phoneProblem, NO_CONTACT_MESSAGE,
+  NO_CONTACT_AT_BOOKING_NOTE,
   bookingContactDecision,
 } from '../../src/lib/patients/contact';
 
@@ -105,40 +110,38 @@ describe('whether a case may be booked at all', () => {
     if (d.allow) expect(d.recorded).toBeUndefined();
   });
 
-  it('refuses an elective booking when nobody can be reached', () => {
+  it('allows an elective booking even when nobody can be reached', () => {
+    // THE WHOLE POINT OF THIS CHANGE. The number is optional; a missing one no
+    // longer refuses the case. It is allowed, and the gap is recorded so a
+    // number can be chased before the day.
     const d = bookingContactDecision({ patient: unreachable, surgeryType: 'ELECTIVE' });
-    expect(d.allow).toBe(false);
-    if (!d.allow) {
-      expect(d.refusal).toBe(NO_CONTACT_MESSAGE);
-      // No way round is offered, because there is none.
-      expect(d.mayOverride).toBe(false);
-    }
+    expect(d.allow).toBe(true);
+    if (d.allow) expect(d.recorded?.reason).toBe(NO_CONTACT_AT_BOOKING_NOTE);
   });
 
-  it('refuses an urgent booking the same way', () => {
-    expect(bookingContactDecision({ patient: unreachable, surgeryType: 'URGENT' }).allow)
-      .toBe(false);
+  it('allows an urgent booking the same way, recording the gap', () => {
+    const d = bookingContactDecision({ patient: unreachable, surgeryType: 'URGENT' });
+    expect(d.allow).toBe(true);
+    if (d.allow) expect(d.recorded?.reason).toBe(NO_CONTACT_AT_BOOKING_NOTE);
   });
 
-  it('refuses an emergency that gives no reason', () => {
-    // The emergency path is not a free pass. It is a different obligation:
-    // say why, so the ward can be asked for a number before the operation.
+  it('allows an emergency that gives no reason, recording the standard note', () => {
     const d = bookingContactDecision({ patient: unreachable, surgeryType: 'EMERGENCY' });
-    expect(d.allow).toBe(false);
-    if (!d.allow) expect(d.mayOverride).toBe(true);
+    expect(d.allow).toBe(true);
+    if (d.allow) expect(d.recorded?.reason).toBe(NO_CONTACT_AT_BOOKING_NOTE);
   });
 
-  it('refuses an emergency whose reason is only whitespace', () => {
+  it('falls back to the standard note when the reason is only whitespace', () => {
     const d = bookingContactDecision({
       patient: unreachable, surgeryType: 'EMERGENCY', noContactReason: '   ',
     });
-    expect(d.allow).toBe(false);
+    expect(d.allow).toBe(true);
+    if (d.allow) expect(d.recorded?.reason).toBe(NO_CONTACT_AT_BOOKING_NOTE);
   });
 
-  it('lets an emergency through on a recorded reason, and keeps it', () => {
-    // An unidentified trauma patient has no phone and no relative on file. A
-    // booking screen that refuses to take them is a far worse failure than an
-    // untold patient.
+  it('keeps a specific reason when one is given', () => {
+    // An unidentified trauma patient has no phone and no relative on file. The
+    // reason the booker typed is worth more than the generic note, so it wins.
     const d = bookingContactDecision({
       patient: unreachable,
       surgeryType: 'EMERGENCY',
@@ -148,41 +151,65 @@ describe('whether a case may be booked at all', () => {
     if (d.allow) expect(d.recorded?.reason).toMatch(/Unaccompanied RTA/);
   });
 
-  it('does not let a non-emergency buy its way past with a reason', () => {
-    // THE PLANT THAT WOULD OTHERWISE SLIP THROUGH. If the reason alone were
-    // enough, every elective booking would carry one within a fortnight and
-    // the rule would be decoration.
+  it('keeps a non-emergency reason too — the number is optional for everyone', () => {
     const d = bookingContactDecision({
-      patient: unreachable, surgeryType: 'ELECTIVE', noContactReason: 'no phone',
+      patient: unreachable, surgeryType: 'ELECTIVE', noContactReason: 'number coming from ward',
     });
-    expect(d.allow).toBe(false);
+    expect(d.allow).toBe(true);
+    if (d.allow) expect(d.recorded?.reason).toMatch(/coming from ward/);
   });
 
-  it('is not fooled by a reason that is not a string', () => {
+  it('records the standard note when the reason is not a string', () => {
     for (const bad of [true, 1, {}, ['x'], null]) {
-      expect(bookingContactDecision({
+      const d = bookingContactDecision({
         patient: unreachable, surgeryType: 'EMERGENCY', noContactReason: bad,
-      }).allow, String(bad)).toBe(false);
+      });
+      expect(d.allow, String(bad)).toBe(true);
+      if (d.allow) expect(d.recorded?.reason).toBe(NO_CONTACT_AT_BOOKING_NOTE);
     }
   });
 
-  it('accepts a next-of-kin number as reaching the patient', () => {
+  it('does not record a gap when the patient can be reached', () => {
     const d = bookingContactDecision({
       patient: { phoneNumber: null, caregiverPhone: '08037654321' },
       surgeryType: 'ELECTIVE',
     });
     expect(d.allow).toBe(true);
+    if (d.allow) expect(d.recorded).toBeUndefined();
   });
 
-  it('does not accept a number that is not a number', () => {
+  it('treats a number that is not a number as no number, and records the gap', () => {
     const d = bookingContactDecision({
       patient: { phoneNumber: '565979' }, surgeryType: 'ELECTIVE',
     });
-    expect(d.allow).toBe(false);
+    expect(d.allow).toBe(true);
+    if (d.allow) expect(d.recorded?.reason).toBe(NO_CONTACT_AT_BOOKING_NOTE);
+  });
+
+  it('never refuses a booking for a contact reason', () => {
+    // The guarantee, stated as one test: across type, reason and number shape,
+    // there is no input that makes a booking fail on contact.
+    for (const surgeryType of ['ELECTIVE', 'URGENT', 'EMERGENCY']) {
+      for (const noContactReason of [undefined, '', '   ', 'why', 42]) {
+        expect(
+          bookingContactDecision({ patient: unreachable, surgeryType, noContactReason }).allow,
+          `${surgeryType}/${String(noContactReason)}`,
+        ).toBe(true);
+      }
+    }
   });
 });
 
-describe('the refusal', () => {
+describe('the standard note recorded against a contactless booking', () => {
+  it('says the number is optional and that one should be chased', () => {
+    expect(NO_CONTACT_AT_BOOKING_NOTE).toMatch(/optional/i);
+    expect(NO_CONTACT_AT_BOOKING_NOTE).toMatch(/before surgery|ward/i);
+  });
+});
+
+describe('the send-a-message refusal (NOT a booking block)', () => {
+  // NO_CONTACT_MESSAGE still exists and still fronts the SEND path — you cannot
+  // message a patient with no number. It no longer refuses a booking.
   it('names both boxes that would fix it', () => {
     expect(NO_CONTACT_MESSAGE).toMatch(/next-of-kin|next of kin/i);
     expect(NO_CONTACT_MESSAGE).toMatch(/WhatsApp number/i);
