@@ -314,20 +314,21 @@ function PortalForm() {
           {/*
             SAID BEFORE IT BITES SOMEBODY.
 
-            The router allows two devices on one staff account at a time --
-            a phone and a laptop, which is what the work actually looks
-            like. A third signs the oldest one out, and without this line
-            that arrives as the Wi-Fi mysteriously dropping on the handset
-            in somebody's pocket, which reads as a fault in the network
-            rather than as the rule it is. The number comes from
+            The router allows four devices on one staff account at a time
+            -- a phone, a tablet at the bedside, and whichever workstation
+            is free. A fifth signs the oldest one out, and without this
+            line that arrives as the Wi-Fi mysteriously dropping on the
+            handset in somebody's pocket, which reads as a fault in the
+            network rather than as the rule it is. The number comes from
             MAX_SESSIONS_PER_STAFF; it is written in words here because a
-            notice that says "2" and a router that allows 3 is worse than
-            no notice.
+            notice that says "4" and a router that allows 2 is worse than
+            no notice -- and the router only allows 4 once
+            deploy/mikrotik/hotspot-setup.rsc has been run on it again.
           */}
           <p className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600">
-            You can be signed in on <strong>two devices</strong> at once — your
-            phone and a laptop, say. Signing in on a third signs out whichever
-            has been connected longest.
+            You can be signed in on <strong>four devices</strong> at once — your
+            phone, a tablet and a workstation, say. Signing in on a fifth signs
+            out whichever has been connected longest.
           </p>
 
           {error && (

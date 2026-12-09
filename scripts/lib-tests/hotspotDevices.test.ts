@@ -210,20 +210,34 @@ describe('two sessions per member of staff', () => {
    * password travels. A cap of two is what makes that show up, as somebody's
    * own device being logged out, rather than quietly serving a waiting room.
    */
-  it('is two', () => {
-    expect(MAX_SESSIONS_PER_STAFF).toBe(2);
+  it('is four', () => {
+    // Raised from two on 9 December 2026: two was set for "a phone and a
+    // laptop", which is one person at one desk. In theatre a third device
+    // silently signed the first one out while it was still in use.
+    expect(MAX_SESSIONS_PER_STAFF).toBe(4);
+  });
+
+  it('is more than one, and not unlimited', () => {
+    // The two properties that matter, asserted independently of the number
+    // so that changing it deliberately does not require re-deriving why.
+    // One means a tablet knocks your own phone off. Unlimited means a
+    // password passed around a waiting room never runs out of room, and so
+    // never shows up as somebody's own device being logged out.
+    expect(MAX_SESSIONS_PER_STAFF).toBeGreaterThan(1);
+    expect(MAX_SESSIONS_PER_STAFF).toBeLessThanOrEqual(6);
   });
 
   it('is in the grant for a remembered device', () => {
-    expect(grantFor(device(), NOW).sessionLimit).toBe(2);
+    expect(grantFor(device(), NOW).sessionLimit).toBe(MAX_SESSIONS_PER_STAFF);
   });
 
   it('is the SAME for a device nobody asked to remember', () => {
     // Somebody who did not tick "keep me signed in" has not asked for fewer
     // devices, and a cap that moved with an unrelated choice would be
     // impossible to explain at the moment it bit them.
-    expect(grantFor(null, NOW).sessionLimit).toBe(2);
-    expect(grantFor(device({ revokedAt: NOW }), NOW).sessionLimit).toBe(2);
+    expect(grantFor(null, NOW).sessionLimit).toBe(MAX_SESSIONS_PER_STAFF);
+    expect(grantFor(device({ revokedAt: NOW }), NOW).sessionLimit)
+      .toBe(MAX_SESSIONS_PER_STAFF);
   });
 
   it('does not disturb the session lengths it sits beside', () => {
@@ -242,12 +256,14 @@ describe('the router is told the same number', () => {
     // too, and a test that counted prose would pass on a file where somebody
     // had written about shared-users without setting it.
     const set = rsc.split('\n')
-      .filter((l) => !l.trimStart().startsWith('#') && l.includes('shared-users=2'));
+      .filter((l) => !l.trimStart().startsWith('#')
+        && l.includes(`shared-users=${MAX_SESSIONS_PER_STAFF}`));
     expect(set.length).toBe(5);
   });
 
   it('sets it on the default profile', () => {
-    expect(rsc).toMatch(/find where default=yes\].*shared-users=2/);
+    expect(rsc).toMatch(
+      new RegExp(`find where default=yes\\].*shared-users=${MAX_SESSIONS_PER_STAFF}`));
   });
 
   it('sets it on both named profiles', () => {
@@ -255,12 +271,31 @@ describe('the router is told the same number', () => {
       const lines = rsc.split('\n').filter((l) => l.includes(name) && l.includes('user profile'));
       expect(lines.length).toBe(3);
       // add and set; the `find where name=` line is the guard.
-      expect(lines.filter((l) => l.includes('shared-users=2')).length).toBe(2);
+      expect(lines.filter((l) =>
+        l.includes(`shared-users=${MAX_SESSIONS_PER_STAFF}`)).length).toBe(2);
     }
   });
 
   it('matches the constant rather than a number somebody typed twice', () => {
     expect(rsc).toContain(`shared-users=${MAX_SESSIONS_PER_STAFF}`);
+  });
+
+  it('carries no leftover copy of an older limit', () => {
+    // The failure this guards: the constant is raised, the four settings
+    // lines are updated, and one line -- or the prose block explaining the
+    // setting -- is left saying 2. The router then enforces whichever line
+    // the operator pasted, and the notice on the portal is a lie.
+    const stale = rsc.split('\n')
+      .map((l, i) => [i + 1, l] as const)
+      .filter(([, l]) => /shared-users=\d+/.test(l))
+      .filter(([, l]) => !l.includes(`shared-users=${MAX_SESSIONS_PER_STAFF}`));
+    expect(stale).toEqual([]);
+  });
+
+  it('says plainly that the router must be re-provisioned', () => {
+    // Changing the constant does NOT change a box that has not been given
+    // this file again. Someone reading only the diff would believe it had.
+    expect(rsc).toContain('re-provisioned');
   });
 });
 

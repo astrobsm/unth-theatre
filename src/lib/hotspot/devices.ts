@@ -88,19 +88,26 @@ export const PROFILE_ONE_VISIT = 'orm-one-visit';
 /**
  * HOW MANY DEVICES ONE MEMBER OF STAFF MAY BE SIGNED IN ON AT ONCE.
  *
- * Two, because that is what the work actually looks like: the phone in a
- * pocket on the ward and the laptop or tablet the notes are written on.
- * One is what a MikroTik hotspot gives you if nobody says otherwise --
- * `shared-users` on a user profile defaults to 1 -- and one means a
- * registrar who opens the portal on a tablet knocks their own phone off
- * the network, usually without understanding why.
+ * FOUR. Raised from two on 9 December 2026, because two was wrong about
+ * the work. It was set for "a phone on the ward and the laptop the notes
+ * are written on", and that describes one person at one desk. In theatre
+ * people carry a phone, use a tablet at the bedside, and sit down at
+ * whichever workstation is free -- and the third of those signed the first
+ * one out, silently, while they were still using it.
  *
- * NOT unlimited, and the reason is the same reason the enrolment expires.
- * A hospital password travels: it is read out across a desk, typed into a
- * relative's handset, kept in a WhatsApp message. A cap of two is the
- * difference between a credential that is shared with a colleague and one
- * that is quietly serving a waiting room, and it is low enough that the
- * sharing shows up as somebody's own device being logged out.
+ * One is what a MikroTik hotspot gives you if nobody says otherwise
+ * (`shared-users` on a user profile defaults to 1), which is how this
+ * started: a registrar who opened the portal on a tablet knocked their own
+ * phone off the network without understanding why.
+ *
+ * STILL NOT UNLIMITED, and the reason is the same reason the enrolment
+ * expires. A hospital password travels: read out across a desk, typed into
+ * a relative's handset, left in a WhatsApp message. A cap is what makes
+ * that show up -- as somebody's own device being logged out -- instead of
+ * the credential quietly serving a waiting room. Four is the most devices
+ * one person plausibly has on them at once, which keeps that property: a
+ * password being passed around still runs out of room and still bites the
+ * person whose name is on it, rather than nobody.
  *
  * WHERE IT IS ENFORCED. On the router, by `shared-users` on each hotspot
  * user profile -- see deploy/mikrotik/hotspot-setup.rsc, which a test
@@ -110,7 +117,7 @@ export const PROFILE_ONE_VISIT = 'orm-one-visit';
  * re-provisioned, but the profile is what actually does the work. Neither
  * can disagree with the other, because both read this constant.
  */
-export const MAX_SESSIONS_PER_STAFF = 2;
+export const MAX_SESSIONS_PER_STAFF = 4;
 
 /**
  * A MAC address in the one form everything here compares.
