@@ -25,7 +25,7 @@ import Link from 'next/link';
 import DayCaseFlag from '@/components/DayCaseFlag';
 import {
   Stethoscope, RefreshCw, Calendar, AlertTriangle, CheckCircle2, Clock,
-  UserX, FileText, ThumbsUp, ThumbsDown, Loader2, ChevronRight, Settings,
+  UserX, FileText, ThumbsUp, ThumbsDown, Loader2, ChevronRight, Settings, PackagePlus,
 } from 'lucide-react';
 import AnaesthesiaHousekeeping from '@/components/anaesthesia/AnaesthesiaHousekeeping';
 
@@ -213,6 +213,15 @@ export default function AnaesthetistBoardPage() {
             <Settings className="w-4 h-4" />
             Housekeeping
           </button>
+          {/* Request extra drugs or consumables during a procedure — goes to
+              the pharmacy and the consumable pack providers. */}
+          <Link
+            href="/dashboard/ana-extra"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100"
+          >
+            <PackagePlus className="w-4 h-4" />
+            Ana-extra
+          </Link>
         </div>
       </div>
 

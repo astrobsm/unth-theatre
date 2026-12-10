@@ -1060,6 +1060,12 @@ export default function SurgeriesPage() {
           <Link href="/dashboard/surgeries/completed" className="btn-secondary flex items-center justify-center whitespace-nowrap flex-1 sm:flex-none">
             Completed Surgeries
           </Link>
+          {/* Request extra drugs or consumables during a procedure — goes to
+              the pharmacy and the consumable pack providers. */}
+          <Link href="/dashboard/surg-extra" className="btn-secondary flex items-center justify-center whitespace-nowrap flex-1 sm:flex-none">
+            <Plus className="w-5 h-5 mr-2 shrink-0" />
+            Surg-extra
+          </Link>
           <Link href="/dashboard/surgeries/new" className="btn-primary flex items-center justify-center whitespace-nowrap flex-1 sm:flex-none">
             <Plus className="w-5 h-5 mr-2 shrink-0" />
             Book Surgery
