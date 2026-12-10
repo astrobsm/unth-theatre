@@ -5,7 +5,7 @@ import prisma from '@/lib/prisma';
 import { z } from 'zod';
 import {
   changeSummary, checkAddition, checkRemoval, checkQuantityChange,
-  quantityChanged, quantityChangeLabel, canEditPack,
+  quantityChanged, quantityChangeLabel, canEditPack, canRequestPackExtras,
   MAX_PACK_QUANTITY, MAX_UNIT_LENGTH, MAX_SIZE_LENGTH,
   type ChangedLine,
 } from '@/lib/theatreOps/packAmendment';
@@ -114,14 +114,29 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const role = (session.user as { role?: string }).role ?? null;
     const userId = (session.user as { id?: string }).id ?? null;
 
-    if (!canEditPack(role)) {
+    const input = changeSchema.parse(await req.json());
+
+    /**
+     * Two levels of right. The surgical team (canEditPack) may add, withdraw
+     * and re-quantify. The wider Ana-extra / Surg-extra roles may only ADD —
+     * an anaesthetist sending extra drugs to pharmacy mid-case must not be
+     * able to withdraw the surgeon's packed items. So a request that touches
+     * `remove` or `change` needs the full right; an additions-only request is
+     * open to anyone canRequestPackExtras allows.
+     */
+    const onlyAdditions =
+      (!input.remove || input.remove.length === 0) &&
+      (!input.change || input.change.length === 0);
+    if (!canEditPack(role) && !(onlyAdditions && canRequestPackExtras(role))) {
       return NextResponse.json(
-        { error: 'Only the surgical team may change what a case is packed with.' },
+        {
+          error: onlyAdditions
+            ? 'You are not permitted to request extra items for this case.'
+            : 'Only the surgical team may withdraw or re-quantify what a case is packed with.',
+        },
         { status: 403 },
       );
     }
-
-    const input = changeSchema.parse(await req.json());
     const surgery = await prisma.surgery.findUnique({
       where: { id: params.id },
       select: {

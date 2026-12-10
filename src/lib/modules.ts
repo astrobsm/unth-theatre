@@ -166,6 +166,14 @@ export const MODULES: AppModule[] = [
   // cleaning times were never being recorded.
   { id: 'theatre-reception', label: 'Theatre Reception', paths: ['/dashboard/theatre-reception'], defaultRoles: ['SCRUB_NURSE', 'RECOVERY_ROOM_NURSE', 'SURGEON', 'CONSULTANT_SURGEON', 'ANAESTHETIST', 'CONSULTANT_ANAESTHETIST', 'CLEANER'], category: 'Intra-Op' },
   { id: 'holding-area', label: 'Holding Area', paths: ['/dashboard/holding-area'], defaultRoles: ['SCRUB_NURSE', 'PORTER', 'ANAESTHETIST', 'CONSULTANT_ANAESTHETIST', 'SURGEON', 'CONSULTANT_SURGEON'], category: 'Intra-Op' },
+  // Mid-procedure requests for extra items. Both post additions to the case's
+  // existing pack-amendment flow (/api/surgeries/[id]/pack), which notifies the
+  // pharmacy and the consumable pack providers — so a request made while the
+  // patient is on the table reaches a record instead of being shouted at the
+  // theatre door. Ana-extra is the anaesthetist's; Surg-extra is the surgical
+  // team's. The route only lets these roles ADD, never withdraw the packed list.
+  { id: 'ana-extra', label: 'Ana-extra (intra-op requests)', paths: ['/dashboard/ana-extra'], defaultRoles: ['ANAESTHETIST', 'CONSULTANT_ANAESTHETIST', 'ANAESTHETIC_TECHNICIAN', 'HEAD_OF_ANAESTHESIA'], category: 'Intra-Op' },
+  { id: 'surg-extra', label: 'Surg-extra (intra-op requests)', paths: ['/dashboard/surg-extra'], defaultRoles: ['SURGEON', 'CONSULTANT_SURGEON', 'HOUSE_OFFICER', 'REGISTRAR', 'THEATRE_MANAGER', 'SCRUB_NURSE'], category: 'Intra-Op' },
   { id: 'ward-entries', label: 'Ward Escort Log', paths: ['/dashboard/holding-area/ward-entries'], defaultRoles: ['SCRUB_NURSE', 'RECOVERY_ROOM_NURSE'], category: 'Intra-Op' },
   // The ward side of the same handover. Deliberately NOT given to the
   // theatre nursing roles: the desk is scoped to the holder's own ward, and

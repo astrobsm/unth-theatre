@@ -43,6 +43,26 @@ export function canEditPack(role: string | null | undefined): boolean {
   return roleAllowed((role ?? '').toUpperCase(), PACK_EDITOR_ROLES);
 }
 
+/**
+ * Who may ADD extra items to a case mid-procedure (Ana-extra / Surg-extra).
+ *
+ * This is deliberately WIDER than canEditPack and narrower in what it permits.
+ * An anaesthetist running the case needs extra drugs or consumables sent to
+ * the pharmacy and the pack provider while the patient is on the table, but
+ * has no business withdrawing or re-quantifying the surgeon's packed items —
+ * so these roles are allowed only when the request is additions alone (the
+ * route enforces the add-only part). The surgical team keeps full edit rights
+ * through canEditPack; this simply stops a mid-case request being a verbal one.
+ */
+export const EXTRA_REQUEST_ROLES = [
+  ...PACK_EDITOR_ROLES,
+  'ANAESTHETIST', 'CONSULTANT_ANAESTHETIST', 'ANAESTHETIC_TECHNICIAN',
+];
+
+export function canRequestPackExtras(role: string | null | undefined): boolean {
+  return roleAllowed((role ?? '').toUpperCase(), EXTRA_REQUEST_ROLES);
+}
+
 export const MIN_PACK_REASON = 10;
 
 /** Statuses where the provider has already acted on the line. */
