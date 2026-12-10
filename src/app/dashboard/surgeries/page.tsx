@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useCallback, useRef, Fragment } from 'react';
 import { useSession } from 'next-auth/react';
+import { useRouter } from 'next/navigation';
+import { queuedResumeFromRow, stashQueuedResume } from '@/lib/booking/resumeQueued';
 import { Plus, Search, Calendar, AlertCircle, Eye, RefreshCw, Wifi, WifiOff, Printer, Droplet, Zap as ZapIcon, CheckCircle, Building2, X, ChevronUp, ChevronDown, Stethoscope } from 'lucide-react';
 import Link from 'next/link';
 import { AlertTriangle, MessageCircle } from 'lucide-react';
@@ -123,6 +125,17 @@ interface Surgery {
 
 export default function SurgeriesPage() {
   const { data: session } = useSession();
+  const router = useRouter();
+  // Re-open a booking that was queued on this device but never saved. Everything
+  // the booker typed is on the merged row; it is handed to the new-booking form
+  // (through sessionStorage, not the URL — it is a whole case, not an id) so they
+  // can fix what stranded it (usually the patient) and submit it for real. The
+  // booking slot is carried through unchanged. See lib/booking/resumeQueued.
+  const resumeQueuedBooking = useCallback((surgery: Surgery) => {
+    const resume = queuedResumeFromRow(surgery as unknown as Record<string, unknown>);
+    stashQueuedResume(resume);
+    router.push('/dashboard/surgeries/new?resume=queued');
+  }, [router]);
   const [surgeries, setSurgeries] = useState<Surgery[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -1522,14 +1535,24 @@ export default function SurgeriesPage() {
                                 name, so the ghost the user chased is explained
                                 rather than mistaken for a loading glitch. */}
                             {surgery._offlineFailed ? (
-                              <div className="mt-1 flex items-start gap-1 rounded bg-red-100 px-1.5 py-1 text-[11px] font-medium text-red-800 ring-1 ring-red-300 print:hidden">
+                              <button
+                                type="button"
+                                onClick={() => resumeQueuedBooking(surgery)}
+                                title="Open this booking in the form, fix what is missing, and submit it"
+                                className="mt-1 flex w-full items-start gap-1 rounded bg-red-100 px-1.5 py-1 text-left text-[11px] font-medium text-red-800 ring-1 ring-red-300 hover:bg-red-200 focus:outline-none focus:ring-2 focus:ring-red-500 print:hidden"
+                              >
                                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                                <span>Not saved — this booking never reached the server. It cannot be seen on other devices. Please enter it again.</span>
-                              </div>
+                                <span>Not saved — this booking never reached the server and cannot be seen on other devices. <span className="underline">Tap to open it, add what is missing and submit.</span></span>
+                              </button>
                             ) : surgery._offlinePending ? (
-                              <div className="mt-1 inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-300 print:hidden">
-                                Saved on this device · syncing…
-                              </div>
+                              <button
+                                type="button"
+                                onClick={() => resumeQueuedBooking(surgery)}
+                                title="Open this booking in the form, fix what is missing, and submit it"
+                                className="mt-1 inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-300 hover:bg-amber-200 focus:outline-none focus:ring-2 focus:ring-amber-500 print:hidden"
+                              >
+                                Saved on this device · syncing… <span className="underline">Tap to open &amp; finish</span>
+                              </button>
                             ) : null}
                             {/* DIRECTLY UNDER THE NAME, in the patient column.
                                 That is the cell an anaesthetist reads to decide

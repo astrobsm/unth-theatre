@@ -418,6 +418,46 @@ export async function removePendingRecord(clientId: string): Promise<void> {
 }
 
 /**
+ * Discard a queued CREATE for good — its pending record AND any queue or
+ * dead-letter mutation that would replay it.
+ *
+ * Used when the booking the stand-in represents has been RE-ENTERED by hand from
+ * the "Saved on this device" resume link. The re-entered case is a fresh row
+ * with the real patient, so the original stand-in must not linger: left alone it
+ * would either sit as a second copy (its old `offline-…` patient id gives it a
+ * different natural key, so landing the real one never supersedes it) or keep
+ * retrying a reference that will never resolve. Both are the duplicate the user
+ * was looking at; this removes it.
+ */
+export async function discardQueuedCreate(clientId: string): Promise<void> {
+  const pending = (await getPendingRecords()).find((p) => p.clientId === clientId);
+  await removePendingRecord(clientId);
+
+  const key = pending?.idempotencyKey;
+  if (!key) return;
+
+  // Drop the live queue item, if it has not yet been sent…
+  try {
+    const queued = await getOfflineQueue();
+    await Promise.all(
+      queued
+        .filter((it) => it.headers?.['X-Idempotency-Key'] === key && it.id != null)
+        .map((it) => removeFromOfflineQueue(it.id as number))
+    );
+  } catch { /* best effort — the pending record is already gone from the view */ }
+
+  // …and the dead-letter item, if its replay was already refused.
+  try {
+    const failed = await getFailedMutations();
+    await Promise.all(
+      failed
+        .filter((f) => f.headers?.['X-Idempotency-Key'] === key && f.id != null)
+        .map((f) => dismissFailedMutation(f.id as number))
+    );
+  } catch { /* best effort */ }
+}
+
+/**
  * Clear the pending record belonging to a queued mutation once that mutation
  * has reached the server — otherwise the row would keep showing a "waiting to
  * sync" badge forever.

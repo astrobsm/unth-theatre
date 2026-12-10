@@ -31,6 +31,8 @@ import SpecialNeedsPicker, {
 import { bundleFor, needsLocalAnaestheticChoice } from '@/lib/specialNeeds/bundle';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { takeQueuedResume, hasQueuedResume } from '@/lib/booking/resumeQueued';
+import { discardQueuedCreate } from '@/lib/offlineStore';
 import ScheduleConflictDialog from '@/components/scheduling/ScheduleConflictDialog';
 import { ArrowLeft, Calendar, User, Stethoscope, AlertCircle, Users, Plus, Trash2, AlertTriangle, Zap, CheckCircle, Package, Pill, FileText, Copy, Check, X, UserPlus, FileSignature, Phone, Camera, PenLine } from 'lucide-react';
 import Link from 'next/link';
@@ -1197,6 +1199,10 @@ export default function NewSurgeryPage() {
   // phrased around the PATIENT — "continue booking Eneh Abigail?" is a question
   // somebody can answer; "you have a saved draft" is not.
   useEffect(() => {
+    // When the page was opened to re-enter a specific queued booking (the
+    // "Saved on this device" link), that resume takes the form — do not also
+    // offer the ordinary saved-draft banner on top of it.
+    if (hasQueuedResume()) return;
     let cancelled = false;
     (async () => {
       try {
@@ -1375,6 +1381,23 @@ export default function NewSurgeryPage() {
       });
     }, 80);
   }, []);
+
+  // ── Re-opening a booking that was queued on this device but never saved ─────
+  //
+  // The list hands one over through sessionStorage (see lib/booking/resumeQueued)
+  // when the booker taps its "Saved on this device" / "Not saved" badge. We put
+  // everything they typed back into the form — the booking slot included — and
+  // remember which stand-in it was, so that once a real case is submitted the
+  // original can be discarded instead of lingering as a duplicate.
+  const resumeClientIdRef = useRef<string | null>(null);
+  const [resumeNotice, setResumeNotice] = useState<{ patientName: string | null; procedureName: string | null } | null>(null);
+  useEffect(() => {
+    const resume = takeQueuedResume();
+    if (!resume) return;
+    applyDraft(resume.draft, 0);
+    resumeClientIdRef.current = resume.clientId;
+    setResumeNotice(resume.label);
+  }, [applyDraft]);
 
   /** Write the draft. Shared by the autosave, by navigation and by page exit. */
   const saveDraft = useCallback(
@@ -2396,6 +2419,17 @@ ${pretty} — ${days} days from today.
         // fault fixed in the audit log two days ago.
         void fetch('/api/surgeries/draft', { method: 'DELETE' }).catch(() => {});
 
+        // If this submission RE-ENTERED a booking that had been stuck on this
+        // device, the real case now exists (or has been re-queued with the
+        // correct patient), so the original stand-in must go. Left alone it
+        // would sit as a duplicate — its old offline patient id gives it a
+        // different natural key, so landing the real case never supersedes it.
+        // Never allowed to fail the booking: tidying up is not an error path.
+        if (resumeClientIdRef.current) {
+          void discardQueuedCreate(resumeClientIdRef.current).catch(() => {});
+          resumeClientIdRef.current = null;
+        }
+
         if (isOfflineQueued(response)) {
           // Two different situations wearing one status code. A timed-out write
           // has usually ALREADY reached the server, so the message has to say
@@ -2892,6 +2926,26 @@ ${pretty} — ${days} days from today.
       <DepositNotice />
 
       <form onSubmit={handleSubmit} className="space-y-6">
+        {/* Re-entering a booking that was stuck on a device. Say so plainly, and
+            say what to check, because the usual reason it stranded is a patient
+            whose offline record never synced — so the patient box is blank and
+            needs re-picking before this will save. */}
+        {resumeNotice && (
+          <div className="rounded-lg border-2 border-amber-400 bg-amber-50 p-4">
+            <p className="text-sm font-bold text-amber-900">
+              Finishing a booking that had not saved
+              {resumeNotice.procedureName ? ` — ${resumeNotice.procedureName}` : ''}
+              {resumeNotice.patientName ? ` for ${resumeNotice.patientName}` : ''}.
+            </p>
+            <p className="mt-1 text-xs text-amber-800">
+              Everything already entered has been filled in below, and the booking
+              date and time are unchanged. Check the patient is selected (re-pick
+              them if the box is empty — that is usually what stopped it saving),
+              add anything missing, then submit. The old copy clears itself once
+              this is saved.
+            </p>
+          </div>
+        )}
         {/* Patient Selection */}
         <div className={`${stepClass(0)} card`}>
           <div className="flex items-center gap-3 mb-4">
