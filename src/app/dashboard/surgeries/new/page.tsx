@@ -2180,6 +2180,27 @@ ${pretty} — ${days} days from today.
 
     const data = {
       patientId: formData.get('patientId'),
+      // DISPLAY-ONLY, for the offline-first path. When a booking is made on a
+      // phone with no network it is queued and rendered from this body until it
+      // syncs. Without the patient carried here the queued row showed "Patient
+      // details not loaded" (see lib/patientDisplay) — and if it NEVER synced
+      // (the patient it references was refused, or the queue was dead-lettered)
+      // it sat on the list for ever as a nameless ghost that no other device
+      // could see. With the patient here, a queued or failed booking shows who
+      // it is, so it can be recognised and re-entered. The server strips unknown
+      // keys (surgerySchema is a plain z.object, which drops extras), so this
+      // reaches the optimistic copy on this device and nothing else.
+      patient: selectedPatient
+        ? {
+            id: selectedPatient.id,
+            name: selectedPatient.name,
+            folderNumber: selectedPatient.folderNumber ?? selectedPatient.ptNumber ?? '',
+            ptNumber: selectedPatient.ptNumber ?? null,
+            age: selectedPatient.age,
+            gender: selectedPatient.gender,
+            ward: selectedPatient.ward,
+          }
+        : undefined,
       surgeonId: selectedSurgeonId || null,
       surgeonName: chosenSurgeon?.fullName || formData.get('surgeonName'),
       supervisingConsultantId: supervisingConsultantIds.length ? supervisingConsultantIds.join(',') : null,

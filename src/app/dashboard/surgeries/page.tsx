@@ -65,6 +65,18 @@ interface Surgery {
   bookedBy?: { id: string | null; name: string | null; role: string | null; phone: string | null } | null;
   procedureName: string;
   /**
+   * Offline sync state, folded in by the global fetch interceptor
+   * (lib/offlineMerge). A booking queued on this device carries `_offlinePending`
+   * = 'create' until it reaches the server; one the server permanently refused
+   * (a dead-lettered mutation, or a reference to a patient it rejected) carries
+   * `_offlineFailed`. Both must read as what they are on the one list the whole
+   * theatre watches — a case that is only on this phone, or one that did not
+   * save — rather than as the generic "Patient details not loaded", which sent
+   * somebody refreshing a page that was never going to change.
+   */
+  _offlinePending?: string;
+  _offlineFailed?: boolean;
+  /**
    * The procedure CATEGORY -- MAJOR, INTERMEDIATE, MINOR, SUPER_MAJOR.
    *
    * Already selected by GET /api/surgeries and simply never declared here.
@@ -1501,6 +1513,24 @@ export default function SurgeriesPage() {
                                 />
                               )}
                             </div>
+                            {/* IS THIS CASE ACTUALLY ON THE SERVER? A booking
+                                queued offline on this device is folded into the
+                                list so it is not lost, but until it syncs it is
+                                only here — and if it never syncs it would sit for
+                                ever looking like a saved case that no other
+                                device can open. Said plainly, directly under the
+                                name, so the ghost the user chased is explained
+                                rather than mistaken for a loading glitch. */}
+                            {surgery._offlineFailed ? (
+                              <div className="mt-1 flex items-start gap-1 rounded bg-red-100 px-1.5 py-1 text-[11px] font-medium text-red-800 ring-1 ring-red-300 print:hidden">
+                                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                                <span>Not saved — this booking never reached the server. It cannot be seen on other devices. Please enter it again.</span>
+                              </div>
+                            ) : surgery._offlinePending ? (
+                              <div className="mt-1 inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-300 print:hidden">
+                                Saved on this device · syncing…
+                              </div>
+                            ) : null}
                             {/* DIRECTLY UNDER THE NAME, in the patient column.
                                 That is the cell an anaesthetist reads to decide
                                 who they are going to see, and the flag has to be
