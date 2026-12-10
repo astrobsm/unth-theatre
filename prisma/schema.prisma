@@ -541,6 +541,11 @@ model User {
   authOtps                AuthOtp[]
   isFirstLogin            Boolean   @default(true) // Track if user has logged in before
   mustChangePassword      Boolean   @default(false) // Force password change on next login
+  /// The "Chief Resident (Anaesthesia)" board designation. A per-user flag, not
+  /// a UserRole — a role per committee is how the enum grew seats nobody filled.
+  /// Assigned on the anaesthetist board by an admin or the head of anaesthesia;
+  /// it grants one thing, the right to edit the anaesthesia packs in Housekeeping.
+  anaesthesiaChiefResident Boolean  @default(false)
   // House Officer rotation tracking (null for non-HOs)
   rotationSpecialty       String? // SURGERY | OBSTETRICS_GYNAECOLOGY | MAXILLOFACIAL | ENT | OTHER
   rotationStartDate       DateTime?

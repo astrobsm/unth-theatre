@@ -25,8 +25,9 @@ import Link from 'next/link';
 import DayCaseFlag from '@/components/DayCaseFlag';
 import {
   Stethoscope, RefreshCw, Calendar, AlertTriangle, CheckCircle2, Clock,
-  UserX, FileText, ThumbsUp, ThumbsDown, Loader2, ChevronRight,
+  UserX, FileText, ThumbsUp, ThumbsDown, Loader2, ChevronRight, Settings,
 } from 'lucide-react';
+import AnaesthesiaHousekeeping from '@/components/anaesthesia/AnaesthesiaHousekeeping';
 
 type ReviewState = 'NONE' | 'IN_PROGRESS' | 'COMPLETED' | 'APPROVED';
 type RxState = 'NONE' | 'DRAFT' | 'AWAITING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'IN_PHARMACY' | 'CANCELLED';
@@ -118,6 +119,7 @@ export default function AnaesthetistBoardPage() {
   const [error, setError] = useState<string | null>(null);
   const [onlyOutstanding, setOnlyOutstanding] = useState(false);
   const [acting, setActing] = useState<string | null>(null);
+  const [showHousekeeping, setShowHousekeeping] = useState(false);
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   const load = useCallback(async () => {
@@ -201,8 +203,20 @@ export default function AnaesthetistBoardPage() {
             <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             Refresh
           </button>
+          {/* Keeping the anaesthesia packs right: download the drugs and
+              consumables each technique is prescribed from, and — for the head,
+              an admin or a chief resident — edit them. */}
+          <button
+            onClick={() => setShowHousekeeping(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50"
+          >
+            <Settings className="w-4 h-4" />
+            Housekeeping
+          </button>
         </div>
       </div>
+
+      {showHousekeeping && <AnaesthesiaHousekeeping onClose={() => setShowHousekeeping(false)} />}
 
       {error && (
         <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 flex gap-2">
