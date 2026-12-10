@@ -176,6 +176,18 @@ describe('the consumables draft', () => {
       expect(s.note).toBeTruthy();
     });
   });
+
+  it('counts sutures in pieces, never packets', () => {
+    // A suture is opened and used one at a time, so the quantity must mean
+    // sutures, not packets of them — and it must match the unit every other
+    // suture in the app (the ophthalmology packs) already uses.
+    const sutures = gen().consumables.filter((i) => i.category === 'SUTURES');
+    expect(sutures.length).toBeGreaterThan(0);
+    sutures.forEach((s) => {
+      expect(s.unit).toBe('piece');
+      expect(s.unit).not.toBe('packet');
+    });
+  });
 });
 
 // ── the pharmacy draft, and what it refuses to do ───────────────────────────

@@ -160,7 +160,12 @@ export function generatePacks(input: GenerateInput): GeneratedPacks {
       consumables.push({
         name: `${line.brand} ${line.gauge}`,
         quantity,
-        unit: 'packet',
+        // Counted in pieces, not packets. A suture is opened and used one at a
+        // time, and the quantity here is the number of sutures the case needs —
+        // so "3" must mean three sutures, not three packets of them. 'piece' is
+        // the word the rest of the pack uses (syringes, cannulas, and every
+        // ophthalmology suture already), so all sutures now read the same way.
+        unit: 'piece',
         category: 'SUTURES',
         size: line.gauge,
         source: `${FAMILY_LABEL[f]} suture set`,
