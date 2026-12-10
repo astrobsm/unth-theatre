@@ -23,6 +23,8 @@ import {
   AlertCircle,
   Siren,
   MessageCircle,
+  Search,
+  X,
 } from 'lucide-react';
 import { isNarcotic } from '@/lib/narcotics';
 import { whatsappChatLink } from '@/lib/whatsapp';
@@ -102,6 +104,9 @@ export default function SurgicalShoppingListsPanel({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<PackStatus | 'ALL'>('ALL');
+  // Find one patient among a long day's list. A client-side substring match on
+  // name or folder number, so it is instant and works with the handset offline.
+  const [nameQuery, setNameQuery] = useState('');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<Record<string, boolean>>({});
 
@@ -136,10 +141,16 @@ export default function SurgicalShoppingListsPanel({
     [items, statusFilter]
   );
 
-  // Group by surgery
+  // Group by surgery, narrowing to the searched patient name / folder if given.
   const grouped = useMemo(() => {
+    const q = nameQuery.trim().toLowerCase();
     const m = new Map<string, { surgery: DDRequest['surgery']; items: DDRequest[] }>();
     for (const it of filtered) {
+      if (q) {
+        const name = (it.surgery.patient?.name ?? '').toLowerCase();
+        const folder = (it.surgery.patient?.folderNumber ?? '').toLowerCase();
+        if (!name.includes(q) && !folder.includes(q)) continue;
+      }
       const g = m.get(it.surgeryId);
       if (g) g.items.push(it);
       else m.set(it.surgeryId, { surgery: it.surgery, items: [it] });
@@ -151,7 +162,7 @@ export default function SurgicalShoppingListsPanel({
       if (ae !== be) return ae - be;
       return new Date(a.surgery.scheduledDate).getTime() - new Date(b.surgery.scheduledDate).getTime();
     });
-  }, [filtered]);
+  }, [filtered, nameQuery]);
 
   const totals = useMemo(() => {
     const t = { REQUESTED: 0, PACKING: 0, PACKED: 0, DELIVERED: 0, CANCELLED: 0 } as Record<PackStatus, number>;
@@ -251,6 +262,29 @@ export default function SurgicalShoppingListsPanel({
             </button>
           );
         })}
+
+        {/* Find a patient by name on this list. */}
+        <div className="relative ml-auto w-full sm:w-64">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+          <input
+            type="text"
+            value={nameQuery}
+            onChange={(e) => setNameQuery(e.target.value)}
+            placeholder="Search patient by name or folder"
+            aria-label="Search patient by name or folder number"
+            className="w-full rounded-full border border-gray-300 bg-white py-1.5 pl-8 pr-8 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500"
+          />
+          {nameQuery && (
+            <button
+              type="button"
+              onClick={() => setNameQuery('')}
+              aria-label="Clear patient search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -263,7 +297,9 @@ export default function SurgicalShoppingListsPanel({
         <div className="px-4 py-6 text-sm text-gray-500 text-center">Loading shopping lists…</div>
       ) : grouped.length === 0 ? (
         <div className="px-4 py-6 text-sm text-gray-500 text-center">
-          No surgical shopping lists in this date range.
+          {nameQuery.trim()
+            ? `No patient matching “${nameQuery.trim()}” on this list.`
+            : 'No surgical shopping lists in this date range.'}
         </div>
       ) : (
         <ul className="divide-y divide-gray-100">

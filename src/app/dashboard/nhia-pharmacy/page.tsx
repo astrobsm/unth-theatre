@@ -103,6 +103,10 @@ export default function NhiaPharmacyPage() {
   const [payer, setPayer] = useState('');
   const [surgeon, setSurgeon] = useState('');
   const [status, setStatus] = useState('');
+  // Find one patient in the queue. Client-side substring on name / folder, so it
+  // is instant and does not re-hit the server (unlike the surgeon filter, which
+  // the API applies).
+  const [patientQuery, setPatientQuery] = useState('');
 
   /** Chosen lines, keyed `${list}:${id}`. */
   const [picked, setPicked] = useState<Record<string, { list: 'CONSUMABLE' | 'PHARMACY'; id: string }>>({});
@@ -178,6 +182,16 @@ export default function NhiaPharmacyPage() {
       setSending(false);
     }
   };
+
+  const visibleCases = useMemo(() => {
+    const q = patientQuery.trim().toLowerCase();
+    if (!q) return cases;
+    return cases.filter((c) => {
+      const name = (c.surgery.patient?.name ?? '').toLowerCase();
+      const folder = (c.surgery.patient?.folderNumber ?? '').toLowerCase();
+      return name.includes(q) || folder.includes(q);
+    });
+  }, [cases, patientQuery]);
 
   const unreviewed = useMemo(
     () => cases.reduce(
@@ -317,6 +331,13 @@ export default function NhiaPharmacyPage() {
           <input value={surgeon} onChange={(e) => setSurgeon(e.target.value)}
             placeholder="Any" className="mt-0.5 rounded border border-gray-300 px-2 py-1 text-sm" />
         </label>
+        <label className="text-xs text-gray-700">
+          <span className="block font-medium">Patient</span>
+          <input value={patientQuery} onChange={(e) => setPatientQuery(e.target.value)}
+            placeholder="Search by name or folder"
+            aria-label="Search patient by name or folder number"
+            className="mt-0.5 rounded border border-gray-300 px-2 py-1 text-sm" />
+        </label>
         <button
           onClick={() => { setFrom(todayValue()); setTo(todayValue()); }}
           className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700"
@@ -349,8 +370,14 @@ export default function NhiaPharmacyPage() {
         </div>
       )}
 
+      {!loading && cases.length > 0 && visibleCases.length === 0 && (
+        <p className="mt-6 rounded-lg border border-gray-200 bg-white p-4 text-center text-sm text-gray-600">
+          No patient matching &ldquo;{patientQuery.trim()}&rdquo; in this window.
+        </p>
+      )}
+
       <div className="mt-4 space-y-3">
-        {cases.map((c) => (
+        {visibleCases.map((c) => (
           <div key={c.surgery.id} className="rounded-lg border border-gray-200 bg-white p-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
