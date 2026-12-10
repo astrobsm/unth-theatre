@@ -231,6 +231,18 @@ const VANCOMYCIN: ProphylaxisOption = {
 const CEFTRIAXONE: ProphylaxisOption = { agent: 'Ceftriaxone', adultDose: '2 g', route: 'IV' };
 const CIPROFLOXACIN: ProphylaxisOption = { agent: 'Ciprofloxacin', adultDose: '400 mg', route: 'IV' };
 
+// The hospital's standing default surgical antibiotic: ceftriaxone 1 g, stocked
+// and prescribed here as Rocephin. The agent stays 'Ceftriaxone' so the brand
+// dropdown (ANTIBIOTIC_BRANDS) already resolves — Rocephin is listed there — and
+// the note names the default brand and dose. Ceftriaxone is a cephalosporin, so
+// it is a beta-lactam and is withheld when a beta-lactam allergy is recorded.
+const ROCEPHIN: ProphylaxisOption = {
+  agent: 'Ceftriaxone',
+  adultDose: '1 g',
+  route: 'IV',
+  note: 'Hospital default surgical prophylaxis — Rocephin (ceftriaxone) 1 g IV. Give within 60 minutes of incision. A cephalosporin: do not give if a beta-lactam allergy is recorded.',
+};
+
 const ASHP = 'ASHP/IDSA/SIS/SHEA clinical practice guidelines for antimicrobial prophylaxis in surgery (2013)';
 
 export const PROPHYLAXIS: Record<ProcedureFamily, ProphylaxisAdvice> = {
@@ -402,6 +414,66 @@ export const PROPHYLAXIS: Record<ProcedureFamily, ProphylaxisAdvice> = {
   },
 };
 
+export interface ResolvedProphylaxis {
+  /** The agent(s) to offer, choice left open, in the order they should appear. */
+  options: ProphylaxisOption[];
+  /** Why these, for the reviewer and the audit trail. */
+  basis: string;
+  /** The guideline recommends no routine prophylaxis for this (clean) family. */
+  routineNotIndicated: boolean;
+  /** True when the Rocephin default was WITHHELD for a recorded beta-lactam allergy. */
+  betaLactamAlternative: boolean;
+}
+
+/**
+ * The antibiotic(s) for a case.
+ *
+ * The hospital default is Rocephin (ceftriaxone) 1 g IV for EVERY case — it
+ * overrides the per-family first-line agent the guideline would otherwise pick,
+ * and it is offered even for the clean families the guideline leaves without
+ * routine prophylaxis (said in words on the pack, not given silently). Two things
+ * the default does NOT override, because overriding them would be unsafe:
+ *
+ *   Anaerobic cover. A family whose guideline regimen includes metronidazole —
+ *   bowel surgery — keeps it alongside Rocephin. "One default antibiotic" must
+ *   not strip anaerobic cover from a laparotomy or a colorectal resection.
+ *
+ *   A beta-lactam allergy. Ceftriaxone is a cephalosporin, so it is a beta-
+ *   lactam and is contraindicated where an allergy is recorded. There the
+ *   family's non-beta-lactam alternative is offered and the default withheld;
+ *   where the guideline lists no alternative (a clean family), clindamycin
+ *   stands in so the case is not left with nothing after the default is removed.
+ *
+ * The choice is always left open — nothing here is prescribed.
+ */
+export function prophylaxisFor(
+  family: ProcedureFamily,
+  opts: { betaLactamAllergy?: boolean } = {},
+): ResolvedProphylaxis {
+  const advice = PROPHYLAXIS[family];
+  const routineNotIndicated = advice.routineNotIndicated ?? false;
+
+  if (opts.betaLactamAllergy) {
+    const options = advice.betaLactamAllergy.length ? advice.betaLactamAllergy : [CLINDAMYCIN];
+    return {
+      options,
+      basis: `Beta-lactam allergy recorded: the Rocephin (ceftriaxone) default is withheld and a non-beta-lactam alternative offered. Guideline context: ${advice.basis}`,
+      routineNotIndicated,
+      betaLactamAlternative: true,
+    };
+  }
+
+  const needsAnaerobicCover = advice.firstLine.some((o) => o.agent === METRONIDAZOLE.agent);
+  return {
+    options: needsAnaerobicCover ? [ROCEPHIN, METRONIDAZOLE] : [ROCEPHIN],
+    basis: 'Hospital default surgical prophylaxis: Rocephin (ceftriaxone) 1 g IV for all cases'
+      + (needsAnaerobicCover ? ', with metronidazole added for anaerobic cover.' : '.')
+      + ` Guideline context: ${advice.basis}`,
+    routineNotIndicated,
+    betaLactamAlternative: false,
+  };
+}
+
 /** Alternatives offered beside the first line, so the choice is visibly open. */
 export const ALTERNATIVE_AGENTS: ProphylaxisOption[] = [
   CEFUROXIME, CEFTRIAXONE, GENTAMICIN, METRONIDAZOLE, CLINDAMYCIN, VANCOMYCIN, CIPROFLOXACIN,
@@ -536,7 +608,13 @@ export const APPROACH_ITEMS: Record<Approach, StandardItem[]> = {
   OPEN: [
     { name: 'Surgical blade No. 22', category: 'SURGICAL_BLADES', unit: 'piece', qty: [1, 2, 2] },
     { name: 'Surgical blade No. 15', category: 'SURGICAL_BLADES', unit: 'piece', qty: [1, 1, 2] },
-    { name: 'Diathermy pencil with plate', category: 'DIATHERMY', unit: 'set', qty: [1, 1, 1] },
+    // The open-approach default and the diathermy TICK (needsDrivenPack in
+    // baseConsumablePack.ts) describe the SAME kit — a patient plate and a
+    // pencil. They must name it identically, so a case that earns both (a
+    // composed open pack whose booker also ticked diathermy) collapses to one
+    // plate and one pencil instead of listing the kit twice under two names.
+    { name: 'Diathermy pad (patient plate)', category: 'DIATHERMY', unit: 'piece', qty: [1, 1, 1] },
+    { name: 'Diathermy pencil', category: 'DIATHERMY', unit: 'piece', qty: [1, 1, 1] },
     { name: 'Suction tubing and yankauer', category: 'SUCTION', unit: 'set', qty: [1, 1, 1] },
   ],
   LAPAROSCOPIC: [

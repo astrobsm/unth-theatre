@@ -260,6 +260,35 @@ export function needsDrivenPack(needs: CaseNeeds | null | undefined): NeedsDrive
   return { consumables, drugs, reasons };
 }
 
+/**
+ * Collapse duplicate consumable lines, keeping the HIGHER quantity.
+ *
+ * A composed pack and a tick-driven pack can name the same kit — most often the
+ * diathermy plate and pencil, which the open-approach default and the diathermy
+ * tick both add. Listed twice, a pack provider pulls the kit twice. Keyed on
+ * name + size (case-insensitive) so the same item under the same name merges,
+ * while a genuinely different size stays its own line. Other fields are taken
+ * from the first occurrence.
+ *
+ * It is applied only to system-composed lines, never to lines a person chose:
+ * a surgeon who asked for a second of something may genuinely want it.
+ */
+export function dedupePackRows<T extends { name: string; size?: string | null; quantity: number }>(
+  rows: T[],
+): T[] {
+  const out = new Map<string, T>();
+  for (const r of rows) {
+    const key = `${(r.name ?? '').trim().toLowerCase()}|${(r.size ?? '').trim().toLowerCase()}`;
+    const seen = out.get(key);
+    if (!seen) {
+      out.set(key, r);
+      continue;
+    }
+    if (r.quantity > seen.quantity) seen.quantity = r.quantity;
+  }
+  return Array.from(out.values());
+}
+
 /** Human label for the base pack, e.g. for UI headings. */
 export const BASE_PACK_LABEL = 'Mandatory base theatre pack';
 

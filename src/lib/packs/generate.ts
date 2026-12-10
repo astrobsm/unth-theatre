@@ -24,8 +24,8 @@
 
 import { resolveBasePack, toPackMagnitude, type SurgeryMagnitude } from '@/lib/baseConsumablePack';
 import {
-  APPROACH_ITEMS, FAMILY_ITEMS, FAMILY_LABEL, PROPHYLAXIS, THEATRE_PHARMACY,
-  approachOf, familyOf, suturesFor,
+  APPROACH_ITEMS, FAMILY_ITEMS, FAMILY_LABEL, THEATRE_PHARMACY,
+  approachOf, familyOf, prophylaxisFor, suturesFor,
   type Approach, type ProcedureFamily, type StandardItem,
 } from '@/lib/packs/standards';
 
@@ -91,6 +91,19 @@ function isPaediatric(age?: number | null, ageUnit?: string | null): boolean {
   const unit = (ageUnit ?? 'YEARS').toUpperCase();
   if (unit.startsWith('YEAR')) return age < 16;
   // Months, weeks, days — all children.
+  return true;
+}
+
+/**
+ * A young child (0–5 years), for the paediatric maintenance-fluid rule.
+ *
+ * Narrower than isPaediatric: a five-year-old is included (0–5 inclusive), a
+ * six-year-old is not. Any age given in months, weeks or days is a young child.
+ */
+function isYoungChild(age?: number | null, ageUnit?: string | null): boolean {
+  if (age === null || age === undefined) return false;
+  const unit = (ageUnit ?? 'YEARS').toUpperCase();
+  if (unit.startsWith('YEAR')) return age < 6;
   return true;
 }
 
@@ -192,58 +205,95 @@ export function generatePacks(input: GenerateInput): GeneratedPacks {
     if (d) pharmacy.push({ ...d, drugType: i.category, dosage: i.size ?? null });
   });
 
-  const advice = PROPHYLAXIS[family];
+  // The hospital default is Rocephin 1 g for every case — including the clean
+  // families the guideline leaves without routine prophylaxis. prophylaxisFor
+  // withholds it only for a recorded beta-lactam allergy, and keeps metronidazole
+  // alongside it where bowel surgery needs anaerobic cover.
+  const resolved = prophylaxisFor(family, { betaLactamAllergy: input.betaLactamAllergy });
   const paediatric = isPaediatric(input.patientAge, input.patientAgeUnit);
 
-  if (advice.routineNotIndicated) {
-    // Said, not omitted. A pack with no antibiotic and no explanation reads as
-    // an oversight, and somebody adds one "to be safe".
+  if (resolved.betaLactamAlternative) {
+    warnings.push('A beta-lactam allergy is recorded, so the Rocephin (ceftriaxone) default is withheld and the non-beta-lactam alternative is offered. Confirm the allergy and the choice.');
+  }
+
+  resolved.options.forEach((opt) => {
+    pharmacy.push({
+      name: opt.agent,
+      quantity: 1,
+      unit: 'dose',
+      category: 'ANTIBIOTIC',
+      drugType: 'ANTIBIOTIC',
+      // The dose is omitted entirely for a child rather than guessed.
+      dosage: paediatric ? null : opt.adultDose,
+      route: opt.route,
+      source: 'Surgical antimicrobial prophylaxis',
+      note: paediatric
+        ? 'Paediatric dose — the prescriber calculates it by weight. No adult dose has been filled in.'
+        : (opt.note ?? 'Standard adult prophylactic dose. Confirm weight, renal function and allergy.'),
+      needsChoice: true,
+      options: [],
+    });
+  });
+
+  basis.push(resolved.basis);
+
+  if (resolved.routineNotIndicated && !resolved.betaLactamAlternative) {
+    // Said, not omitted. The guideline would add nothing here; the hospital
+    // default does. Say both, so the line is a decision the surgeon can undo
+    // rather than something that crept on silently.
     warnings.push(
       `The guideline does not recommend routine antibiotic prophylaxis for ${FAMILY_LABEL[family].toLowerCase()} procedures. `
-      + 'Nothing has been added. If this patient needs one, add it and say why.',
+      + 'The hospital default (Rocephin 1 g) has still been added per theatre policy — remove it if this patient does not need one, and say why.',
     );
-    basis.push(advice.basis);
-  } else {
-    const options = input.betaLactamAllergy ? advice.betaLactamAllergy : advice.firstLine;
+  }
 
-    if (input.betaLactamAllergy) {
-      warnings.push('A beta-lactam allergy is recorded, so the alternative regimen is offered. Confirm the allergy and the choice.');
-    }
+  if (!resolved.betaLactamAlternative) {
+    // Said every time an antibiotic is proposed. Allergy is recorded on the
+    // pre-operative assessment rather than against the patient, so this
+    // cannot check it — and silence would be read as "no allergy", which is
+    // the dangerous direction to be wrong in.
+    warnings.push('Confirm the patient has no penicillin or cephalosporin allergy before this is given. The pack cannot check it.');
+  }
 
-    options.forEach((opt) => {
-      pharmacy.push({
-        name: opt.agent,
-        quantity: 1,
-        unit: 'dose',
-        category: 'ANTIBIOTIC',
-        drugType: 'ANTIBIOTIC',
-        // The dose is omitted entirely for a child rather than guessed.
-        dosage: paediatric ? null : opt.adultDose,
-        route: opt.route,
-        source: 'Surgical antimicrobial prophylaxis',
-        note: paediatric
-          ? 'Paediatric dose — the prescriber calculates it by weight. No adult dose has been filled in.'
-          : (opt.note ?? 'Standard adult prophylactic dose. Confirm weight, renal function and allergy.'),
-        needsChoice: true,
-        options: [],
-      });
+  if (paediatric) {
+    warnings.push(
+      'This is a child. No antibiotic dose has been filled in — paediatric prophylaxis is weight-based and the prescriber must calculate it.',
+    );
+  }
+
+  // ── Paediatric maintenance fluids (0–5 years) ──
+  // A small child on the list needs maintenance fluid drawn up with the pack and
+  // a Soluset (volumetric burette) to deliver it safely. The product is the
+  // standard paediatric maintenance fluid — 4.3% dextrose in 0.18% (1/5 normal)
+  // saline. Volume and rate are weight-based and the anaesthetist sets them, so
+  // the five 500 ml bags are provided as stock, not as a prescription.
+  if (isYoungChild(input.patientAge, input.patientAgeUnit)) {
+    pharmacy.push({
+      name: 'Dextrose 4.3% in 0.18% saline (1/5 normal saline)',
+      quantity: 5,
+      unit: 'bag',
+      category: 'IV_FLUID',
+      drugType: 'IV_FLUID',
+      dosage: '500 ml',
+      route: 'IV',
+      source: 'Paediatric maintenance fluids (0–5 years)',
+      note: 'Standard paediatric maintenance fluid. The running rate is weight-based (Holliday–Segar) — the anaesthetist sets it.',
+      needsChoice: false,
     });
-
-    basis.push(advice.basis);
-
-    if (!input.betaLactamAllergy) {
-      // Said every time an antibiotic is proposed. Allergy is recorded on the
-      // pre-operative assessment rather than against the patient, so this
-      // cannot check it — and silence would be read as "no allergy", which is
-      // the dangerous direction to be wrong in.
-      warnings.push('Confirm the patient has no penicillin or cephalosporin allergy before this is given. The pack cannot check it.');
-    }
-
-    if (paediatric) {
-      warnings.push(
-        'This is a child. No antibiotic dose has been filled in — paediatric prophylaxis is weight-based and the prescriber must calculate it.',
-      );
-    }
+    consumables.push({
+      name: 'Soluset (volumetric burette giving set)',
+      quantity: 1,
+      unit: 'piece',
+      category: 'CATHETERS_TUBING',
+      source: 'Paediatric maintenance fluids (0–5 years)',
+      note: 'Controlled-volume fluid delivery for a small child.',
+    });
+    warnings.push(
+      'Child aged 0–5: five 500 ml bags of dextrose-saline and one Soluset have been added for maintenance fluids. '
+      + 'The fluid is 4.3% dextrose in 0.18% (1/5) saline — confirm this is what is meant by "4.5 dextrose in one-fifth saline". '
+      + 'Volume and rate are weight-based; the anaesthetist sets them.',
+    );
+    basis.push('Paediatric (0–5 years) maintenance fluids: 4.3% dextrose in 0.18% saline, 5 × 500 ml, with a Soluset burette.');
   }
 
   if ((input.surgeryType ?? '').toUpperCase() === 'EMERGENCY') {

@@ -11,7 +11,7 @@ import { z } from "zod";
 import { generateUniqueSurgeryCode } from "@/lib/surgeryCodes";
 import { buildEmergencyAlertMessage } from "@/lib/emergencyAlert";
 import { jsonWithETag } from "@/lib/etag";
-import { resolveBasePack, BASE_PACK_LABEL, needsDrivenPack, NEEDS_PACK_LABEL } from "@/lib/baseConsumablePack";
+import { resolveBasePack, BASE_PACK_LABEL, needsDrivenPack, NEEDS_PACK_LABEL, dedupePackRows } from "@/lib/baseConsumablePack";
 import { checkSlot } from "@/lib/theatreOps/scheduling";
 import { isClockTime } from "@/lib/theatreOps/clock";
 import { recordProcedureUse } from "@/lib/procedures/usage";
@@ -1660,9 +1660,19 @@ export async function POST(request: NextRequest) {
       }
     };
 
+    // De-duplicate, but ONLY the system-composed lines. A composed open pack and
+    // a diathermy tick name the same plate and pencil; listed together the pack
+    // provider pulls the kit twice. extraRows are composed only when nobody chose
+    // or confirmed a pack — otherwise they are a person's lines and are left
+    // exactly as they are, because a surgeon who asked for a second of something
+    // may want it (the base-pack note above makes the same promise).
+    const usingComposedConsumables = !(consumableRequests?.length) && !(mapped.consumables.length);
+    const consumablePackData = usingComposedConsumables
+      ? dedupePackRows([...basePackRows, ...needsConsumableRows, ...extraRows])
+      : [...dedupePackRows([...basePackRows, ...needsConsumableRows]), ...extraRows];
     await step('the consumable pack list', () =>
       prisma.surgeryConsumableRequest.createMany({
-        data: [...basePackRows, ...needsConsumableRows, ...extraRows],
+        data: consumablePackData,
       })
     );
 

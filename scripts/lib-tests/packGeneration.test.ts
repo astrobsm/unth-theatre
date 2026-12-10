@@ -28,6 +28,7 @@ import {
   type ProcedureFamily,
 } from '../../src/lib/packs/standards';
 import { generatePacks } from '../../src/lib/packs/generate';
+import { dedupePackRows } from '../../src/lib/baseConsumablePack';
 
 const gen = (over: Partial<Parameters<typeof generatePacks>[0]> = {}) => generatePacks({
   procedureName: 'Exploratory laparotomy',
@@ -193,20 +194,48 @@ describe('the consumables draft', () => {
 // ── the pharmacy draft, and what it refuses to do ───────────────────────────
 
 describe('antibiotic prophylaxis', () => {
-  it('offers the guideline options and picks none of them', () => {
+  it('defaults to Rocephin 1 g, keeping metronidazole for anaerobic cover', () => {
+    // The hospital default is ceftriaxone (Rocephin) 1 g for every case. A bowel
+    // case keeps metronidazole alongside it so anaerobic cover is not lost.
     const p = gen({ procedureName: 'Appendicectomy' });
     const abx = p.pharmacy.filter((i) => i.drugType === 'ANTIBIOTIC');
-    expect(abx.map((a) => a.name)).toEqual(['Cefazolin', 'Metronidazole']);
+    expect(abx.map((a) => a.name)).toEqual(['Ceftriaxone', 'Metronidazole']);
+    const rocephin = abx.find((a) => a.name === 'Ceftriaxone')!;
+    expect(rocephin.dosage).toBe('1 g');
+    expect(rocephin.note).toMatch(/Rocephin/);
     // Every one is flagged as a decision, not a quantity.
     abx.forEach((a) => expect(a.needsChoice).toBe(true));
   });
 
-  it('switches to the alternative where a beta-lactam allergy is recorded', () => {
+  it('makes Rocephin the default for a clean family too, not just bowel surgery', () => {
+    // "For all cases": even a family whose guideline first line is cefazolin gets
+    // the hospital default. Metronidazole is added only where anaerobic cover is
+    // needed, so a hernia repair gets Rocephin alone.
+    const p = gen({ procedureName: 'Inguinal hernia repair with mesh', subspecialty: 'General Surgery' });
+    const abx = p.pharmacy.filter((i) => i.drugType === 'ANTIBIOTIC');
+    expect(abx.map((a) => a.name)).toEqual(['Ceftriaxone']);
+    expect(abx[0].dosage).toBe('1 g');
+  });
+
+  it('withholds Rocephin and switches to the alternative where a beta-lactam allergy is recorded', () => {
+    // Ceftriaxone is a cephalosporin, so the default must never be offered to an
+    // allergic patient.
     const p = gen({ procedureName: 'Appendicectomy', betaLactamAllergy: true });
     const abx = p.pharmacy.filter((i) => i.drugType === 'ANTIBIOTIC').map((a) => a.name);
+    expect(abx).not.toContain('Ceftriaxone');
     expect(abx).not.toContain('Cefazolin');
     expect(abx).toContain('Clindamycin');
     expect(p.warnings.join(' ')).toMatch(/beta-lactam allergy is recorded/);
+  });
+
+  it('offers a non-beta-lactam even for a clean family that has no listed alternative', () => {
+    // A clean family lists no alternative regimen. With the Rocephin default
+    // withheld for the allergy, clindamycin stands in so the case is not left
+    // with nothing.
+    const p = gen({ procedureName: 'Carpal tunnel release', subspecialty: 'Orthopaedics', betaLactamAllergy: true });
+    const abx = p.pharmacy.filter((i) => i.drugType === 'ANTIBIOTIC').map((a) => a.name);
+    expect(abx).not.toContain('Ceftriaxone');
+    expect(abx).toContain('Clindamycin');
   });
 
   it('PUTS NO DOSE ON A CHILD’S PACK', () => {
@@ -232,17 +261,20 @@ describe('antibiotic prophylaxis', () => {
 
   it('still gives an adult a dose, marked to be confirmed', () => {
     const adult = gen({ procedureName: 'Appendicectomy', patientAge: 40, patientAgeUnit: 'YEARS' });
-    const cefazolin = adult.pharmacy.find((i) => i.name === 'Cefazolin')!;
-    expect(cefazolin.dosage).toBe('2 g');
-    expect(cefazolin.note).toMatch(/Confirm|within 60 minutes/i);
+    const rocephin = adult.pharmacy.find((i) => i.name === 'Ceftriaxone')!;
+    expect(rocephin.dosage).toBe('1 g');
+    expect(rocephin.note).toMatch(/Confirm|within 60 minutes/i);
   });
 
-  it('says out loud when the guideline recommends none', () => {
-    // Silence reads as an oversight, and somebody adds one "to be safe".
+  it('still says the guideline recommends none, but adds the hospital default anyway', () => {
+    // The guideline would add nothing for clean hand surgery; the hospital
+    // default (Rocephin) is added regardless, and the pack says BOTH — so the
+    // line is a decision the surgeon can undo, not something that crept on.
     const p = gen({ procedureName: 'Carpal tunnel release', subspecialty: 'Orthopaedics' });
-    expect(p.pharmacy.filter((i) => i.drugType === 'ANTIBIOTIC')).toHaveLength(0);
+    const abx = p.pharmacy.filter((i) => i.drugType === 'ANTIBIOTIC');
+    expect(abx.map((a) => a.name)).toEqual(['Ceftriaxone']);
     expect(p.warnings.join(' ')).toMatch(/does not recommend routine antibiotic prophylaxis/);
-    expect(p.warnings.join(' ')).toMatch(/If this patient needs one, add it and say why/);
+    expect(p.warnings.join(' ')).toMatch(/hospital default \(Rocephin 1 g\) has still been added/);
   });
 
   it('always says the pack is a draft', () => {
@@ -253,6 +285,72 @@ describe('antibiotic prophylaxis', () => {
     const p = gen({ procedureName: 'Right hemicolectomy' });
     expect(p.basis.join(' ')).toMatch(/ASHP\/IDSA\/SIS\/SHEA/);
     expect(p.basis.join(' ')).toMatch(/Ethicon/);
+  });
+});
+
+// ── paediatric (0–5 years) maintenance fluids ───────────────────────────────
+
+describe('paediatric maintenance fluids', () => {
+  // Keyed on the source, not the drug type: the theatre pharmacy carries IV
+  // fluids of its own, so IV_FLUID alone would not isolate this addition.
+  const maintenanceFluids = (p: ReturnType<typeof gen>) =>
+    p.pharmacy.filter((i) => (i.source ?? '').startsWith('Paediatric maintenance fluids'));
+
+  it('adds dextrose-saline and a Soluset for a child aged 0–5', () => {
+    const p = gen({ procedureName: 'Herniotomy', subspecialty: 'Paediatric Surgery', patientAge: 3, patientAgeUnit: 'YEARS' });
+    const fluids = maintenanceFluids(p);
+    expect(fluids).toHaveLength(1);
+    expect(fluids[0].name).toMatch(/dextrose/i);
+    expect(fluids[0].drugType).toBe('IV_FLUID');
+    expect(fluids[0].quantity).toBe(5);
+    expect(fluids[0].dosage).toBe('500 ml');
+    expect(names(p.consumables).join(' ')).toMatch(/soluset/);
+    expect(p.warnings.join(' ')).toMatch(/4\.3% dextrose/);
+  });
+
+  it('counts a baby in months as a young child', () => {
+    const p = gen({ procedureName: 'Pyloromyotomy', subspecialty: 'Paediatric Surgery', patientAge: 6, patientAgeUnit: 'WEEKS' });
+    expect(maintenanceFluids(p)).toHaveLength(1);
+  });
+
+  it('does not add them for a six-year-old or an adult', () => {
+    const six = gen({ procedureName: 'Herniotomy', subspecialty: 'Paediatric Surgery', patientAge: 6, patientAgeUnit: 'YEARS' });
+    expect(maintenanceFluids(six)).toHaveLength(0);
+    expect(names(six.consumables).join(' ')).not.toMatch(/soluset/);
+
+    const adult = gen({ procedureName: 'Appendicectomy', patientAge: 40, patientAgeUnit: 'YEARS' });
+    expect(maintenanceFluids(adult)).toHaveLength(0);
+  });
+});
+
+// ── no item appears twice in one pack ───────────────────────────────────────
+
+describe('avoiding duplicate lines', () => {
+  it('lists the diathermy kit once, with pad and pencil named the same everywhere', () => {
+    // The open-approach default and the diathermy tick must name the plate and
+    // pencil identically, so a pack that earns both collapses to one of each.
+    const open = gen({ procedureName: 'Open cholecystectomy' });
+    const diathermy = open.consumables.filter((c) => c.category === 'DIATHERMY');
+    const byName = new Set(diathermy.map((c) => c.name.toLowerCase()));
+    // No name appears more than once.
+    expect(byName.size).toBe(diathermy.length);
+    expect(byName.has('diathermy pencil')).toBe(true);
+    expect(byName.has('diathermy pad (patient plate)')).toBe(true);
+  });
+
+  it('dedupePackRows collapses the same kit to the higher quantity', () => {
+    const rows = [
+      { name: 'Diathermy pencil', size: null, quantity: 1 },
+      { name: 'Diathermy pad (patient plate)', size: null, quantity: 1 },
+      { name: 'Diathermy pencil', size: null, quantity: 2 },
+      { name: 'Syringe', size: '20ml', quantity: 1 },
+      { name: 'Syringe', size: '10ml', quantity: 1 },
+    ];
+    const out = dedupePackRows(rows);
+    expect(out).toHaveLength(4);
+    expect(out.find((r) => r.name === 'Diathermy pencil')!.quantity).toBe(2);
+    // A different size is a different line and is kept.
+    expect(out.filter((r) => r.name === 'Syringe')).toHaveLength(2);
   });
 });
 
