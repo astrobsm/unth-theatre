@@ -198,7 +198,10 @@ export default function PreOpReviewsPage() {
       const response = await fetch(url);
       if (response.ok) {
         const data = await response.json();
-        setReviews(data);
+        // Never trust the body to be an array: an error payload or an OOM HTML
+        // page returned with a 2xx would otherwise make reviews.filter / .map
+        // throw on the next render and crash the whole page.
+        setReviews(Array.isArray(data) ? data : []);
       }
     } catch (error) {
       console.error('Error fetching reviews:', error);
@@ -823,9 +826,9 @@ export default function PreOpReviewsPage() {
                   </td>
                   <td className="px-6 py-4">
                     <div className="text-sm text-gray-900">
-                      {review.surgery.procedureName}
+                      {review.surgery?.procedureName ?? 'Procedure not recorded'}
                     </div>
-                    {review.surgery.surgeonName && (
+                    {review.surgery?.surgeonName && (
                       <div className="text-sm text-gray-500">
                         Dr. {review.surgery.surgeonName}
                       </div>
@@ -852,7 +855,7 @@ export default function PreOpReviewsPage() {
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusColor(review.status)}`}>
                       {getStatusIcon(review.status)}
-                      {review.status.replace('_', ' ')}
+                      {(review.status ?? 'NONE').replace('_', ' ')}
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm">

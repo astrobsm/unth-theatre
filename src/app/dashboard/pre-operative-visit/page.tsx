@@ -202,7 +202,9 @@ export default function PreOperativeVisitPage() {
       const res = await fetch(`/api/pre-operative-visit?date=${targetDate}`);
       if (!res.ok) throw new Error('Failed to fetch visits');
       const json = await res.json();
-      setCompletedVisits(json);
+      // Guard the shape: a non-array body (error payload / platform HTML page)
+      // would otherwise make completedVisits.map throw on the Completed tab.
+      setCompletedVisits(Array.isArray(json) ? json : []);
     } catch (err: any) {
       setError(err.message);
     }
@@ -291,7 +293,7 @@ export default function PreOperativeVisitPage() {
     if (!searchTerm.trim()) return true;
     const term = searchTerm.toLowerCase();
     return (
-      s.patientName.toLowerCase().includes(term) ||
+      s.patientName?.toLowerCase().includes(term) ||
       s.folderNumber?.toLowerCase().includes(term) ||
       s.procedureName?.toLowerCase().includes(term) ||
       s.ward?.toLowerCase().includes(term)
